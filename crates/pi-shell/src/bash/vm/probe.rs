@@ -611,6 +611,34 @@ pub fn candidates(
 			p.extend_from_slice(ext.as_bytes());
 			out.push(p);
 		}
+) -> Vec<BString> {
+	let out = named(path, name, cwd, platform, extensions);
+	#[cfg(windows)]
+	if platform == Platform::Windows && !extensions.is_empty() {
+		let others = crate::sys::python::stand_ins(name);
+		if !others.is_empty() {
+			// A real one anywhere on `PATH` before an alias.
+			let others = others
+				.iter()
+				.flat_map(|other| named(path, other.as_bytes(), cwd, platform, extensions));
+			let (aliases, mut found): (Vec<_>, Vec<_>) = out
+				.into_iter()
+				.chain(others)
+				.partition(|path| crate::sys::python::is_alias(path));
+			found.extend(aliases);
+			return found;
+		}
+	}
+	out
+}
+
+/// [`candidates`] for `name` alone.
+fn named(
+	path: &[u8],
+	name: &[u8],
+	cwd: &[u8],
+	platform: Platform,
+	extensions: &[String],
 	}
 	out
 }
