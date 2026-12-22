@@ -31,6 +31,11 @@ use pi_shell::{
 	process::{self, ProcessOptions},
 };
 
+/// Windows' process heap takes a third of the time of a shell loop or of a
+/// text tool's lines: small blocks, most freed at once.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
 	let args: Vec<OsString> = env::args_os().collect();
 	#[cfg(windows)]
