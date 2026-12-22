@@ -873,6 +873,24 @@ fn msys_argv(path: &BStr, mut argv: Vec<BString>, env: &EnvView) -> Vec<BString>
 	argv
 }
 
+/// The git that `git`, a Git for Windows launcher (`cmd\git.exe`,
+/// `bin\git.exe`), starts: the launcher only sets variables git itself sets
+/// when they are missing, and costs a process on every call.
+fn behind_launcher(git: &str) -> Option<String> {
+	let path = git.replace('\\', "/");
+	let (dir, name) = path.rsplit_once('/')?;
+	let (root, folder) = dir.rsplit_once('/')?;
+	if !name.eq_ignore_ascii_case("git.exe")
+		|| !["cmd", "bin"].iter().any(|f| folder.eq_ignore_ascii_case(f))
+	{
+		return None;
+	}
+	["mingw64", "ucrt64", "clangarm64"]
+		.iter()
+		.map(|system| format!("{root}/{system}/bin/git.exe"))
+		.find(|git| std::path::Path::new(git).is_file())
+}
+
 /// Application name and mutable command line (both NUL-terminated).
 fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 	let mut line = if cmdline::is_batch(path) {
@@ -888,6 +906,8 @@ fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 	line.push(0);
 	let app = if cmdline::is_batch(path) {
 		system_cmd()?
+	} else if let Some(git) = path.to_str().ok().and_then(behind_launcher) {
+		wide(git.as_str().into())?
 	} else {
 		wide(path)?
 	};
@@ -1357,6 +1377,10 @@ fn wait_loop(inner: &Inner, tracker: &Tracker) {
 			tracker.exited(status);
 			if let Some(due) = due {
 				thread::sleep(due.saturating_duration_since(Instant::now()));
+			// Before the shell hears of the exit: its next external finds it.
+			if let JobConsole::Private(pty) = &inner.job.con {
+				pty.close_if_idle(&inner.job);
+			}
 				if inner.job.active().unwrap_or(0) > 0 {
 					let _ = inner.job.terminate();
 				}
@@ -1377,10 +1401,6 @@ fn wait_loop(inner: &Inner, tracker: &Tracker) {
 		return;
 	}
 }
-			// Before the shell hears of the exit: its next external finds it.
-			if let JobConsole::Private(pty) = &inner.job.con {
-				pty.close_if_idle(&inner.job);
-			}
 
 /// A spawned external in its job.
 struct WinProc {
