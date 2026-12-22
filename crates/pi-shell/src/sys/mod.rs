@@ -43,6 +43,8 @@ pub mod proc;
 mod pump;
 #[cfg(unix)]
 mod ready;
+#[cfg(windows)]
+pub mod python;
 pub mod regex;
 mod relay;
 pub mod rlimit;
