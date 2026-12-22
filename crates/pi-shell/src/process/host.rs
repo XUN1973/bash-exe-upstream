@@ -261,7 +261,8 @@ impl crate::bash::Host for NativeHost {
 	}
 
 	fn fallback(&mut self, name: &BStr) -> Option<NativeRef> {
-		self.extras.as_ref()?.tools.native_extra(name)
+		let tools = &self.extras.as_ref()?.tools;
+		tools.native_extra(name).or_else(|| tools.stand_in(name))
 	}
 
 	fn restore_task(&mut self, _cmd: &NativeRef, _state: &[u8]) -> io::Result<Box<dyn Task>> {

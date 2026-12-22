@@ -428,6 +428,9 @@ fn kinds(
 		let path = search_path(ctx, std_path)?;
 		if let ProbeResult::Path(Some(p)) = ctx.probe(Probe::Path { name: name.into(), path })? {
 			found.push(Kind::File(p));
+		} else if !path_only && found.is_empty() && ctx.cx.host.fallback(BStr::new(name)).is_some() {
+			// The host's own, for want of a program.
+			found.push(Kind::Builtin);
 		}
 	}
 	Ok(found)

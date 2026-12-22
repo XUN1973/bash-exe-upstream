@@ -561,6 +561,11 @@ impl crate::bash::Host for PiHost {
 			.map_or(Resolved::NotFound, Resolved::Native)
 	}
 
+	/// The tools pi has for want of a program: `gzip`, `unzip`, `patch`, ….
+	fn fallback(&mut self, name: &BStr) -> Option<NativeRef> {
+		self.tools.stand_in(name)
+	}
+
 	/// On Windows, a utility written in the syntax of the System32 program it
 	/// shadows (`find /c /v ""`, `sort /r`, `timeout /t 5`, `whoami /all`)
 	/// goes to `PATH`'s program of that name ([`crate::cmd_dialect`]).

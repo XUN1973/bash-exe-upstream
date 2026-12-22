@@ -431,6 +431,9 @@ impl Lookup {
 				Err(false) => {},
 			}
 		}
+		if self.config.stand_in(os_bytes(name).as_bstr()).is_some() {
+			return Ok(Program::Builtin);
+		}
 		let kind = if denied {
 			io::ErrorKind::PermissionDenied
 		} else {
