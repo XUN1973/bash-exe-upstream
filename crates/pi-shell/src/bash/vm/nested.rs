@@ -130,7 +130,7 @@ pub fn start(
 						let text = message(&dollar0, name, b"cannot execute binary file");
 						return reply(vp, 2, text, 126);
 					}
-					(text, false, "")
+					(crate::sys::shebang::script_text(text.into()).into(), false, "")
 				},
 				Ok(ProbeResult::Bytes(Err(msg))) if msg.as_slice() == b"Is a directory" => {
 					return reply(vp, 2, message(&dollar0, name, &msg), 126);
