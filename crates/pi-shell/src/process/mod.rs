@@ -194,7 +194,7 @@ pub fn read_script(
 	if first_line.contains(&0) {
 		return Err(ScriptError::new(dollar0, &path, "cannot execute binary file", 126));
 	}
-	Ok((path, text))
+	Ok((path, crate::sys::shebang::script_text(text)))
 }
 
 /// zsh 5.9 `setupshin`: the script operand as given (not a directory).

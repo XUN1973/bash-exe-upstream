@@ -200,6 +200,26 @@ impl OwnedShebang {
 	}
 }
 
+/// The text of a script file as the parser reads it: on Windows, where
+/// editors and `core.autocrlf` save scripts with `\r\n`, each of those is
+/// a `\n`, as Git Bash has it.
+#[must_use]
+pub fn script_text(mut text: Vec<u8>) -> Vec<u8> {
+	if !cfg!(windows) || !bstr::ByteSlice::contains_str(text.as_slice(), "\r\n") {
+		return text;
+	}
+	let mut kept = 0;
+	for at in 0..text.len() {
+		if text[at] == b'\r' && text.get(at + 1) == Some(&b'\n') {
+			continue;
+		}
+		text[kept] = text[at];
+		kept += 1;
+	}
+	text.truncate(kept);
+	text
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -297,5 +317,14 @@ mod tests {
 		assert!(!has_shebang(&script));
 		assert_eq!(read(&script).unwrap(), None);
 		fs::remove_dir_all(&dir).unwrap();
+	}
+
+	#[test]
+	#[cfg(windows)]
+	fn a_script_saved_with_windows_line_ends() {
+		let text = |s: &str| String::from_utf8(script_text(s.into())).unwrap();
+		assert_eq!(text("a\r\nb\r\n"), "a\nb\n");
+		assert_eq!(text("a\rb\r\r\n"), "a\rb\r\n");
+		assert_eq!(text("a\n"), "a\n");
 	}
 }

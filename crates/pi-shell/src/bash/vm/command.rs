@@ -4970,6 +4970,7 @@ fn run_script_file(
 	// PATH (or hash table) result.
 	let name = st(vp).argv[0].clone();
 	let file = if name.contains(&b'/') { name } else { path };
+	let text: BString = crate::sys::shebang::script_text(text.into()).into();
 	super::nested::start_script(k, vp, cx, &env, &file, &text)
 }
 
