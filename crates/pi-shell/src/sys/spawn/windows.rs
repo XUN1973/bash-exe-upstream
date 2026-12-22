@@ -935,6 +935,8 @@ fn windows_path(path: &str) -> String {
 /// with [`FORCED_VARS`] and `PATH` in its Windows form ([`windows_path`]).
 fn env_block(env: &EnvView) -> io::Result<Vec<u16>> {
 	let mut vars: Vec<(String, String, String)> = Vec::with_capacity(env.len() + FORCED_VARS.len());
+	let excluded = env.get(b"MSYS2_ENV_CONV_EXCL").and_then(|value| value.to_str().ok());
+	let exclusions = msys_args::Exclusions::new(None, excluded);
 	for (k, v) in env.iter() {
 		let k = k.to_str().map_err(invalid)?;
 		let v = v.to_str().map_err(invalid)?;
@@ -946,7 +948,8 @@ fn env_block(env: &EnvView) -> io::Result<Vec<u16>> {
 		let v = if upper == "PATH" {
 			windows_path(v)
 		} else {
-			v.to_owned()
+			msys_args::convert_value(k, v, &msys_args::System, &exclusions)
+				.unwrap_or_else(|| v.to_owned())
 		};
 		vars.push((upper, k.to_owned(), v));
 	}
@@ -1374,13 +1377,13 @@ fn wait_loop(inner: &Inner, tracker: &Tracker) {
 				let console = *inner.job.console.lock();
 				job::exit_status(code, inner.job.killed.load(Ordering::Acquire), console)
 			};
-			tracker.exited(status);
-			if let Some(due) = due {
-				thread::sleep(due.saturating_duration_since(Instant::now()));
 			// Before the shell hears of the exit: its next external finds it.
 			if let JobConsole::Private(pty) = &inner.job.con {
 				pty.close_if_idle(&inner.job);
 			}
+			tracker.exited(status);
+			if let Some(due) = due {
+				thread::sleep(due.saturating_duration_since(Instant::now()));
 				if inner.job.active().unwrap_or(0) > 0 {
 					let _ = inner.job.terminate();
 				}
