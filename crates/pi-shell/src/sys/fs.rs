@@ -1210,7 +1210,91 @@ mod pipe {
 	}
 }
 
+/// [`stat_of`] by one query of `path`'s attributes, without opening the
+/// file. None where that is not enough: a link to follow, a long path, or an
+/// error other than there being no such file.
+#[cfg(windows)]
+fn stat_entry(path: &Path) -> Option<io::Result<Stat>> {
+	use std::os::windows::ffi::OsStrExt as _;
+
+	use windows_sys::Win32::{
+		Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, FILETIME},
+		Storage::FileSystem::{
+			FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+			GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
+		},
+	};
+	/// The longest path Windows takes, for a directory, without the
+	/// `\\?\` prefix std adds.
+	const MAX_PLAIN: usize = 247;
+
+	/// Nanoseconds since the Unix epoch (`FILETIME` counts 100 ns from 1601).
+	fn nanos(time: FILETIME) -> i64 {
+		let ticks = (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime);
+		(ticks - 116_444_736_000_000_000).saturating_mul(100)
+	}
+
+	let mut wide = [0_u16; MAX_PLAIN + 1];
+	for (at, unit) in path.as_os_str().encode_wide().enumerate() {
+		if at == MAX_PLAIN || unit == 0 {
+			return None;
+		}
+		wide[at] = unit;
+	}
+	let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
+	// SAFETY: `wide` ends in a NUL it was filled with; `data` is what this
+	// information level writes.
+	let ok = unsafe {
+		GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, (&raw mut data).cast())
+	};
+	if ok == 0 {
+		let err = io::Error::last_os_error();
+		let missing = err.raw_os_error().is_some_and(|code| {
+			[ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].contains(&code.cast_unsigned())
+		});
+		return missing.then_some(Err(err));
+	}
+	let has = |attribute| data.dwFileAttributes & attribute != 0;
+	if has(FILE_ATTRIBUTE_REPARSE_POINT) {
+		return None;
+	}
+	let (kind, mode) = match (has(FILE_ATTRIBUTE_DIRECTORY), has(FILE_ATTRIBUTE_READONLY)) {
+		(true, _) => (StatKind::Dir, 0o755),
+		(false, true) => (StatKind::File, 0o444),
+		(false, false) => (StatKind::File, 0o644),
+	};
+	let size = (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow);
+	let (uid, gid) = crate::sys::user::owner();
+	Some(Ok(Stat {
+		kind,
+		mode,
+		size,
+		uid,
+		gid,
+		dev: 0,
+		ino: 0,
+		nlink: 1,
+		mtime_ns: nanos(data.ftLastWriteTime),
+		atime_ns: nanos(data.ftLastAccessTime),
+		ctime_ns: nanos(data.ftCreationTime),
+		blocks: size.div_ceil(512),
+		rdev: 0,
+		blksize: 4096,
+	}))
+}
+
 impl Fs for StdFs {
+	#[cfg(windows)]
+	fn stat_plain(&mut self, path: &BStr) -> FsPoll<Stat> {
+		if path.as_bytes() != b"/dev/null"
+			&& let Ok(host) = host_path(path)
+			&& let Some(stat) = stat_entry(host)
+		{
+			return FsPoll::Ready(stat);
+		}
+		self.stat(path, true)
+	}
+
 	fn open(&mut self, path: &BStr, flags: OpenFlags, mode: u32) -> FsPoll<Box<dyn File>> {
 		// The console, as `/dev/tty` is the controlling terminal on Unix.
 		#[cfg(windows)]

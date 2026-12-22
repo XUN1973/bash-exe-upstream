@@ -172,6 +172,12 @@ pub trait Fs {
 	fn open(&mut self, path: &BStr, flags: OpenFlags, mode: u32) -> FsPoll<Box<dyn File>>;
 	/// `stat`/`lstat` (`test -f`, PATH search, glob).
 	fn stat(&mut self, path: &BStr, follow: bool) -> FsPoll<Stat>;
+	/// [`Self::stat`] following symlinks, for a caller that does not ask
+	/// which file it is: `dev`, `ino` and `nlink` may be left out where they
+	/// cost more (`test -f`).
+	fn stat_plain(&mut self, path: &BStr) -> FsPoll<Stat> {
+		self.stat(path, true)
+	}
 	/// `access(2)` (`test -r/-w/-x`, PATH search).
 	fn access(&mut self, path: &BStr, mode: Access) -> FsPoll<()>;
 	/// Open a directory for listing (glob, `cd -P`, completion of PATH hash).
