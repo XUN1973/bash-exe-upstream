@@ -77,6 +77,7 @@ fn main() -> ExitCode {
 fn prepare_windows() {
 	let Ok(exe) = env::current_exe() else { return };
 	pi_shell::sys::use_console_code_page(&exe, 65001);
+	pi_shell::sys::reuse_consoles();
 	// SAFETY: no other thread runs yet.
 	unsafe {
 		if env::var_os("PYTHONUTF8").is_none() && env::var_os("PYTHONIOENCODING").is_none() {
