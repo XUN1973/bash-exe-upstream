@@ -490,15 +490,10 @@ impl File for StdFile {
 	}
 
 	fn stat(&self) -> io::Result<Stat> {
-		let stat = self.file.metadata().map(|m| stat_of(&m));
 		#[cfg(windows)]
-		let stat = stat.map(|stat| {
-			let id = pi_vfs::Metadata::from_file(&self.file)
-				.ok()
-				.and_then(|meta| meta.file_id());
-			id.map_or(stat, |id| Stat { dev: id.dev(), ino: id.ino(), ..stat })
-		});
-		stat
+		return pi_vfs::Metadata::from_file(&self.file).and_then(|meta| stat_with_id(&meta, None));
+		#[cfg(not(windows))]
+		self.file.metadata().map(|m| stat_of(&m))
 	}
 
 	fn dup(&self) -> io::Result<Box<dyn File>> {
@@ -600,7 +595,7 @@ fn stat_of(meta: &fs::Metadata) -> Stat {
 			size: meta.len(),
 			uid,
 			gid,
-			// std has neither: `with_path_id` and `StdFile::stat` fill them in.
+			// std has neither: `stat_with_id` fills them in.
 			dev: 0,
 			ino: 0,
 			nlink: 1,
@@ -615,23 +610,24 @@ fn stat_of(meta: &fs::Metadata) -> Stat {
 	}
 }
 
-/// `stat`, of `path`, with the volume and file index that tell files apart
-/// (`-ef`). An object that has none, or cannot be opened to ask, is told apart
-/// by its path, as provider files are (`crate::vfs`).
+/// [`stat_of`], with the volume and file index that tell files apart (`-ef`),
+/// which `meta` was read with in one open. An object that has none, or could
+/// not be opened to ask, is told apart by its `path`, as provider files are
+/// (`crate::vfs`).
 #[cfg(windows)]
-fn with_path_id(stat: Stat, path: &Path, follow: bool) -> Stat {
+fn stat_with_id(meta: &pi_vfs::Metadata, path: Option<&Path>) -> io::Result<Stat> {
 	use std::hash::{DefaultHasher, Hash, Hasher};
-	let (dev, ino) = pi_vfs::BlockingFs::native()
-		.file_id(path, follow)
-		.map_or_else(
-			|_| {
-				let mut hasher = DefaultHasher::new();
-				path.hash(&mut hasher);
-				(u64::MAX, hasher.finish())
-			},
-			|id| (id.dev(), id.ino()),
-		);
-	Stat { dev, ino, ..stat }
+	let native = meta.native().ok_or(io::ErrorKind::Unsupported)?;
+	let (dev, ino) = match (meta.file_id(), path) {
+		(Some(id), _) => (id.dev(), id.ino()),
+		(None, Some(path)) => {
+			let mut hasher = DefaultHasher::new();
+			path.hash(&mut hasher);
+			(u64::MAX, hasher.finish())
+		},
+		(None, None) => (0, 0),
+	};
+	Ok(Stat { dev, ino, ..stat_of(native) })
 }
 
 fn open(path: &BStr, flags: OpenFlags, mode: u32, umask: Option<u32>) -> io::Result<Box<dyn File>> {
@@ -1264,15 +1260,23 @@ impl Fs for StdFs {
 			}));
 		}
 		FsPoll::Ready(host_path(path).and_then(|p| {
-			let stat = if follow {
+			#[cfg(windows)]
+			{
+				let host = pi_vfs::BlockingFs::native();
+				let meta = if follow {
+					host.metadata(p)
+				} else {
+					host.symlink_metadata(p)
+				};
+				stat_with_id(&meta?, Some(p))
+			}
+			#[cfg(not(windows))]
+			if follow {
 				fs::metadata(p)
 			} else {
 				fs::symlink_metadata(p)
 			}
-			.map(|m| stat_of(&m));
-			#[cfg(windows)]
-			let stat = stat.map(|stat| with_path_id(stat, p, follow));
-			stat
+			.map(|m| stat_of(&m))
 		}))
 	}
 
