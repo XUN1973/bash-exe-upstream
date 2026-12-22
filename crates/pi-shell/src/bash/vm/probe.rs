@@ -84,12 +84,24 @@ fn poll_stat(
 	path: &[u8],
 	follow: bool,
 ) -> Poll<Option<Stat>> {
+	poll_stat_by(cx, vp, sc, tcx, path, |fs| fs.stat(BStr::new(path), follow))
+}
+
+/// [`poll_stat`], asked of the filesystem by `ask`.
+fn poll_stat_by(
+	cx: &mut Cx<'_>,
+	vp: &Vproc,
+	sc: &mut Scratch,
+	tcx: &mut Context<'_>,
+	path: &[u8],
+	ask: impl FnOnce(&mut dyn crate::bash::Fs) -> FsPoll<Stat>,
+) -> Poll<Option<Stat>> {
 	if let Some(fd) = dev_fd(path) {
 		return Poll::Ready(fd_stat(vp, fd));
 	}
 	let polled = match &mut sc.live {
 		Live::Stat(fut) => fut.poll(tcx),
-		_ => match cx.host.fs().stat(BStr::new(path), follow) {
+		_ => match ask(cx.host.fs()) {
 			FsPoll::Ready(polled) => Poll::Ready(polled),
 			FsPoll::Pending(mut fut) => {
 				let polled = fut.poll(tcx);
@@ -120,6 +132,13 @@ pub fn perform(
 		Probe::Stat { path, follow } => match poll_stat(cx, vp, sc, &mut tcx, path, *follow) {
 			Poll::Ready(st) => ProbeResult::Stat(st),
 			Poll::Pending => return Err(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }),
+		},
+		Probe::StatPlain { path } => {
+			let ask = |fs: &mut dyn crate::bash::Fs| fs.stat_plain(BStr::new(path));
+			match poll_stat_by(cx, vp, sc, &mut tcx, path, ask) {
+				Poll::Ready(st) => ProbeResult::Stat(st),
+				Poll::Pending => return Err(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }),
+			}
 		},
 		Probe::StatAll { paths, ends } => loop {
 			let done = sc.io().zsh().stats.len();
@@ -592,25 +611,6 @@ pub fn candidates(
 			BString::from(cwd)
 		} else {
 			absolute_on(cwd, dir, platform)
-		};
-		// `C:/Windows/x`, as the shell spells paths (`command -v`, `type`).
-		if windows && !base.starts_with(br"\\?\") {
-			base = base.replace(b"\\", b"/").into();
-		}
-		if !base.ends_with(b"/") {
-			base.push(b'/');
-		}
-		base.extend_from_slice(name);
-		// The bare name first, then its PATHEXT spellings.
-		let at = out.len();
-		out.push(base);
-		for ext in suffixes {
-			let base = &out[at];
-			let mut p = BString::from(Vec::with_capacity(base.len() + ext.len()));
-			p.extend_from_slice(base);
-			p.extend_from_slice(ext.as_bytes());
-			out.push(p);
-		}
 ) -> Vec<BString> {
 	let out = named(path, name, cwd, platform, extensions);
 	#[cfg(windows)]
@@ -639,6 +639,25 @@ fn named(
 	cwd: &[u8],
 	platform: Platform,
 	extensions: &[String],
+		};
+		// `C:/Windows/x`, as the shell spells paths (`command -v`, `type`).
+		if windows && !base.starts_with(br"\\?\") {
+			base = base.replace(b"\\", b"/").into();
+		}
+		if !base.ends_with(b"/") {
+			base.push(b'/');
+		}
+		base.extend_from_slice(name);
+		// The bare name first, then its PATHEXT spellings.
+		let at = out.len();
+		out.push(base);
+		for ext in suffixes {
+			let base = &out[at];
+			let mut p = BString::from(Vec::with_capacity(base.len() + ext.len()));
+			p.extend_from_slice(base);
+			p.extend_from_slice(ext.as_bytes());
+			out.push(p);
+		}
 	}
 	out
 }
@@ -771,7 +790,7 @@ pub fn path_search(tcx: &mut Context<'_>, cx: &mut Cx<'_>, sc: &mut Scratch) -> 
 		} else {
 			let res = match &mut sc.live {
 				Live::Stat(p) => p.poll(tcx),
-				_ => match cx.host.fs().stat(BStr::new(path), true) {
+				_ => match cx.host.fs().stat_plain(BStr::new(path)) {
 					FsPoll::Ready(r) => Poll::Ready(r),
 					FsPoll::Pending(mut p) => {
 						let r = p.poll(tcx);
