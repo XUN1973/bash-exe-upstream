@@ -100,6 +100,47 @@ pub fn command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, CmdlineError
 	Ok(out)
 }
 
+/// Append one argument for a program on the MSYS2 or Cygwin runtime. Started
+/// by a program that is not, it takes its command line apart as if typed at a
+/// prompt: `*`, `?`, `[`, `{`, `(`, `~` and `@file` outside quotes are
+/// expanded, both kinds of quotes quote, and within them `\\` is `\`.
+fn append_msys_arg(out: &mut Vec<u16>, mut arg: &str) {
+	let plain = !arg.is_empty()
+		&& !arg.starts_with(['~', '@'])
+		&& !arg.contains([' ', '\t', '\r', '\n', '?', '*', '[', '"', '\'', '(', ')', '{', '}']);
+	if plain {
+		push_str(out, arg);
+		return;
+	}
+	// In a word that starts with a drive `\` escapes nothing, not even a
+	// quote: the letter goes in quotes of its own.
+	if let [letter, b':', ..] = arg.as_bytes()
+		&& letter.is_ascii_alphabetic()
+	{
+		push_str(out, &format!("'{}'", &arg[..1]));
+		arg = &arg[1..];
+	}
+	out.push(u16::from(b'"'));
+	for unit in arg.encode_utf16() {
+		if unit == u16::from(b'\\') || unit == u16::from(b'"') {
+			out.push(u16::from(b'\\'));
+		}
+		out.push(unit);
+	}
+	out.push(u16::from(b'"'));
+}
+
+/// [`command_line`] for a program on the MSYS2 or Cygwin runtime (Git's
+/// `usr/bin`).
+pub fn msys_command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, CmdlineError> {
+	let mut out = command_line(argv.get(..1).unwrap_or_default())?;
+	for arg in argv.iter().skip(1) {
+		out.push(u16::from(b' '));
+		append_msys_arg(&mut out, text(arg.as_ref().as_bstr())?);
+	}
+	Ok(out)
+}
+
 /// Append one batch-file argument: quoted when it holds anything `cmd.exe`
 /// might interpret; `"` doubled; `%` and CR neutralized with the
 /// `%%cd:~,%` no-op substring so `%VAR%` never expands.
@@ -345,6 +386,20 @@ mod tests {
 			batch_command_line(b"C:\\s\\".as_bstr(), &[] as &[&str]),
 			Err(CmdlineError::BatchName { .. })
 		));
+	}
+
+	#[test]
+	fn msys_programs_get_their_arguments_whole() {
+		let line = |arg: &str| {
+			let line = msys_command_line(&["p", arg]).unwrap();
+			String::from_utf16(&line).unwrap()
+		};
+		assert_eq!(line(r"a\b"), r#""p" a\b"#);
+		assert_eq!(line("*.txt"), r#""p" "*.txt""#);
+		assert_eq!(line(r"s/\(a\)/b/"), r#""p" "s/\\(a\\)/b/""#);
+		assert_eq!(line("say \"x\""), r#""p" "say \"x\"""#);
+		assert_eq!(line(r"C:\a b"), r#""p" 'C'":\\a b""#);
+		assert_eq!(line(""), r#""p" """#);
 	}
 
 	#[test]
