@@ -375,6 +375,8 @@ pub fn perform(
 			// Delimiters read so far.
 			#[expect(clippy::naive_bytecount, reason = "bytecount is not a pi-shell dependency")]
 			let mut seen = delim.map_or(0, |d| input.iter().filter(|&&c| c == d).count());
+			// Bytes read in this turn.
+			let mut fed = 0;
 			loop {
 				let done_len = nchars.is_some_and(|n| input.len() >= n);
 				let done_delim = delim.is_some() && seen >= lines;
@@ -388,15 +390,16 @@ pub fn perform(
 				// On seekable fds read ahead, then give back what follows
 				// the last delimiter wanted. A line mostly fits the first,
 				// short read: what is read past it is only given back.
-				let want = match (seekable, input.is_empty()) {
-					(false, _) => 1,
-					(true, true) => 256,
-					(true, false) => 4096,
-				};
+				// Elsewhere the object itself stops at the delimiter.
+				let want = if input.is_empty() { 256 } else { 4096 };
 				let want = nchars.map_or(want, |n| want.min(n - input.len()));
 				let start = input.len();
 				input.resize(start + want, 0);
-				let polled = handle.poll_read(&mut tcx, &mut input[start..]);
+				let polled = if seekable {
+					handle.poll_read(&mut tcx, &mut input[start..])
+				} else {
+					handle.poll_read_until(&mut tcx, &mut input[start..], *delim)
+				};
 				let got = match &polled {
 					Poll::Ready(Ok(n)) => *n,
 					_ => 0,
@@ -427,32 +430,41 @@ pub fn perform(
 							input.truncate(start + c);
 							let _ = handle.seek(crate::bash::fs::SeekFrom::Current(c as i64 - n as i64));
 						}
-					},
-					Poll::Pending => {
-						if let Some(t) = timeout_ns {
-							if !matches!(sc.live, Live::Timer(_)) {
-								let at = Deadline(cx.host.now_ns().saturating_add(*t));
-								sc.live = Live::Timer(cx.host.timer(at));
-							}
-							if let Live::Timer(timer) = &mut sc.live
-								&& timer.poll(&mut tcx).is_ready()
-							{
-								// Partial input is kept, as bash's `read -t` does.
-								break ProbeResult::Input {
-									data:      BString::from(std::mem::take(input)),
-									eof:       false,
-									timed_out: true,
-								};
-							}
+						fed += n;
+						if fed < INPUT_TURN {
+							continue;
 						}
-						return Err(WaitKey::Read { fd: *fd });
+						// Input that never runs dry (`/dev/zero`): the timeout,
+						// a signal and the other processes get their turn.
+						tcx.waker().wake_by_ref();
 					},
+					Poll::Pending => {},
 				}
+				if let Some(t) = timeout_ns {
+					if !matches!(sc.live, Live::Timer(_)) {
+						let at = Deadline(cx.host.now_ns().saturating_add(*t));
+						sc.live = Live::Timer(cx.host.timer(at));
+					}
+					if let Live::Timer(timer) = &mut sc.live
+						&& timer.poll(&mut tcx).is_ready()
+					{
+						// Partial input is kept, as bash's `read -t` does.
+						break ProbeResult::Input {
+							data:      BString::from(std::mem::take(input)),
+							eof:       false,
+							timed_out: true,
+						};
+					}
+				}
+				return Err(WaitKey::Read { fd: *fd });
 			}
 		},
 	};
 	Ok(finish(sc, res))
 }
+
+/// Bytes [`Probe::Input`] reads before it lets the scheduler run.
+const INPUT_TURN: usize = 1 << 20;
 
 /// The fd an input probe reads: `fd` of the table, or the shell's
 /// terminal for [`Probe::TERMINAL_FD`] (a closed fd when there is none).
@@ -600,18 +612,6 @@ pub fn candidates(
 	platform: Platform,
 	extensions: &[String],
 ) -> Vec<BString> {
-	let has_extension = extensions.iter().any(|ext| {
-		name.len() >= ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext.as_bytes())
-	});
-	let suffixes = if has_extension { &[] } else { extensions };
-	let windows = platform == Platform::Windows;
-	let mut out = Vec::new();
-	for dir in pi_vfs::path_list(path, windows) {
-		let mut base = if dir.is_empty() {
-			BString::from(cwd)
-		} else {
-			absolute_on(cwd, dir, platform)
-) -> Vec<BString> {
 	let out = named(path, name, cwd, platform, extensions);
 	#[cfg(windows)]
 	if platform == Platform::Windows && !extensions.is_empty() {
@@ -639,6 +639,18 @@ fn named(
 	cwd: &[u8],
 	platform: Platform,
 	extensions: &[String],
+) -> Vec<BString> {
+	let has_extension = extensions.iter().any(|ext| {
+		name.len() >= ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext.as_bytes())
+	});
+	let suffixes = if has_extension { &[] } else { extensions };
+	let windows = platform == Platform::Windows;
+	let mut out = Vec::new();
+	for dir in pi_vfs::path_list(path, windows) {
+		let mut base = if dir.is_empty() {
+			BString::from(cwd)
+		} else {
+			absolute_on(cwd, dir, platform)
 		};
 		// `C:/Windows/x`, as the shell spells paths (`command -v`, `type`).
 		if windows && !base.starts_with(br"\\?\") {
