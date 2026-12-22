@@ -42,7 +42,11 @@ impl Utility for WhichCli {
 		let search_path = host.var("PATH").unwrap_or_default().to_owned();
 		let mut missing = false;
 		for name in &self.names {
-			let found = locate(host, &search_path, name, self.all);
+			let mut found = locate(host, &search_path, name, self.all);
+			// A tool of the shell's own has no file; by this name it runs.
+			if found.is_empty() && cfg!(windows) && runs_in_process(name) {
+				found.push(PathBuf::from(format!("/usr/bin/{name}")));
+			}
 			missing |= found.is_empty();
 			if !self.silent {
 				for path in found {
@@ -52,6 +56,11 @@ impl Utility for WhichCli {
 		}
 		i32::from(missing)
 	}
+}
+
+/// Whether the shell runs `name` itself where no file has it.
+fn runs_in_process(name: &str) -> bool {
+	matches!(name, "bash" | "sh" | "nohup") || crate::extras::kind(name).is_some()
 }
 
 /// The executables `name` stands for: itself when it contains a directory
