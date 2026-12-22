@@ -891,6 +891,21 @@ fn behind_launcher(git: &str) -> Option<String> {
 		.find(|git| std::path::Path::new(git).is_file())
 }
 
+/// Whether `path` runs on the MSYS2 or Cygwin runtime, which is then beside
+/// it, or is Git's `bin\\bash.exe`, which hands its command line on to one
+/// that does.
+fn on_msys_runtime(path: &BStr) -> bool {
+	let Some(program) = path.to_str().ok().map(std::path::Path::new) else {
+		return false;
+	};
+	let Some(dir) = program.parent() else { return false };
+	let shell = program
+		.file_stem()
+		.is_some_and(|name| name.eq_ignore_ascii_case("bash") || name.eq_ignore_ascii_case("sh"));
+	["msys-2.0.dll", "cygwin1.dll"].iter().any(|runtime| dir.join(runtime).is_file())
+		|| (shell && dir.join("../usr/bin/msys-2.0.dll").is_file())
+}
+
 /// Application name and mutable command line (both NUL-terminated).
 fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 	let mut line = if cmdline::is_batch(path) {
@@ -899,6 +914,8 @@ fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 		cmdline::command_line(&[path])
 	} else if is_system_find(path) {
 		cmdline::find_command_line(argv)
+	} else if on_msys_runtime(path) {
+		cmdline::msys_command_line(argv)
 	} else {
 		cmdline::command_line(argv)
 	}
