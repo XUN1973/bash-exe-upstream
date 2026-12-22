@@ -118,6 +118,22 @@ pub(crate) fn convert<'a>(
 	Cow::Borrowed(arg)
 }
 
+/// The value of variable `name` as Git Bash would pass it to a Windows
+/// program: a POSIX path as a Windows one, a `:`-separated list of them
+/// `;`-separated. None: as it is.
+pub(crate) fn convert_value(
+	name: &str,
+	value: &str,
+	paths: &dyn Paths,
+	exclusions: &Exclusions,
+) -> Option<String> {
+	if !value.starts_with('/') || exclusions.excludes(&format!("{name}=")) {
+		return None;
+	}
+	let converted: Option<Vec<String>> = value.split(':').map(|entry| path(entry, paths)).collect();
+	converted.map(|entries| entries.join(";"))
+}
+
 /// The Windows spelling of the POSIX path `text`, or `None` when it is none
 /// the shell knows (or a bare `/c`).
 fn path(text: &str, paths: &dyn Paths) -> Option<String> {
@@ -228,6 +244,19 @@ mod tests {
 		] {
 			assert_eq!(convert_all(arg), arg);
 		}
+	}
+
+	#[test]
+	fn variables() {
+		let value = |value| convert_value("P", value, &Fake, &Exclusions::new(None, None));
+		assert_eq!(value("/c/x").as_deref(), Some("C:/x"));
+		assert_eq!(value("/c/x:/d/y").as_deref(), Some("C:/x;D:/y"));
+		for stays in ["/c/x:rel", "/usr/lib", "/c", "C:/x", "x:/c/y", ""] {
+			assert_eq!(value(stays), None, "{stays}");
+		}
+		let raw = Exclusions::new(None, Some("P="));
+		assert_eq!(convert_value("P", "/c/x", &Fake, &raw), None);
+		assert_eq!(convert_value("PP", "/c/x", &Fake, &raw).as_deref(), Some("C:/x"));
 	}
 
 	#[test]
