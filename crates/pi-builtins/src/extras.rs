@@ -144,6 +144,7 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "factor" stand_in::Factor;
 			async_stand_in [all(feature = "util.stand-ins", any(unix, windows))] "fgrep" stand_in::Fgrep;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "file" stand_in::FileType;
+			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "flock" stand_in::Flock;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "fmt" stand_in::Fmt;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "free" stand_in::Free;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "getopt" stand_in::Getopt;

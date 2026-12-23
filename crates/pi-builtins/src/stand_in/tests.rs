@@ -45,6 +45,14 @@ fn compressors_undo_themselves() {
 }
 
 #[test]
+fn flock_says_what_is_wrong() {
+	let here = dir();
+	for (line, status) in [("flock 99", 65), ("flock", 64), ("flock x", 64), ("flock -w x 9", 64), ("flock no/l true", 66)] {
+		assert_eq!(sh::<Flock>(line, "", here.path()).0, status, "{line}");
+	}
+}
+
+#[test]
 fn a_failed_compressor_leaves_the_files_there() {
 	let dir = dir();
 	let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
