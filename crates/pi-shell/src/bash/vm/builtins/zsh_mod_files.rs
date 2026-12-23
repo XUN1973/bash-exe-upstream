@@ -363,20 +363,14 @@ fn domkdir(
 	Ok(1)
 }
 
-/// `EEXIST` (0 off Unix, where errors carry no errno).
+/// `EEXIST`, the same number everywhere.
 const fn eexist() -> i32 {
-	#[cfg(unix)]
-	return libc::EEXIST;
-	#[cfg(not(unix))]
-	return -1;
+	17
 }
 
 /// `ENOENT` (as [`eexist`]).
 const fn enoent() -> i32 {
-	#[cfg(unix)]
-	return libc::ENOENT;
-	#[cfg(not(unix))]
-	return -1;
+	2
 }
 
 /// zsh `bin_rmdir`.
@@ -997,6 +991,12 @@ fn replace_prompt(ctx: &Ctx<'_, '_>, cs: Charset, qn: &[u8], mode: Option<u32>) 
 		None => p.extend_from_slice(b"'? "),
 	}
 	p
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
 	#[test]
 	fn kernel_paths_keep_their_root() {
 		assert_eq!(kernel_path(b"/a//./b/../c/", false), "/a/b/../c/");
@@ -1005,12 +1005,6 @@ fn replace_prompt(ctx: &Ctx<'_, '_>, cs: Charset, qn: &[u8], mode: Option<u32>) 
 		assert_eq!(kernel_path(b"E:/", true), "E:/");
 		assert_eq!(kernel_path(b"//srv/share/./a//b", true), "//srv/share/a/b");
 	}
-
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
 
 	#[test]
 	fn octal_modes_parse_like_zstrtol() {
