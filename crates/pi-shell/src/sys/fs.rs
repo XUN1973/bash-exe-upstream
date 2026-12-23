@@ -634,6 +634,12 @@ fn stat_of(meta: &fs::Metadata) -> Stat {
 fn stat_with_id(meta: &pi_vfs::Metadata, path: Option<&Path>) -> io::Result<Stat> {
 	use std::hash::{DefaultHasher, Hash, Hasher};
 	let native = meta.native().ok_or(io::ErrorKind::Unsupported)?;
+	let stat = stat_of(native);
+	let kind = if meta.file_type().is_fifo() {
+		StatKind::Fifo
+	} else {
+		stat.kind
+	};
 	let (dev, ino) = match (meta.file_id(), path) {
 		(Some(id), _) => (id.dev(), id.ino()),
 		(None, Some(path)) => {
@@ -643,7 +649,7 @@ fn stat_with_id(meta: &pi_vfs::Metadata, path: Option<&Path>) -> io::Result<Stat
 		},
 		(None, None) => (0, 0),
 	};
-	Ok(Stat { dev, ino, ..stat_of(native) })
+	Ok(Stat { kind, dev, ino, ..stat })
 }
 
 fn open(path: &BStr, flags: OpenFlags, mode: u32, umask: Option<u32>) -> io::Result<Box<dyn File>> {
@@ -1331,7 +1337,16 @@ impl Fs for StdFs {
 		if let Some(pending) = fifo::pending(path, flags, mode) {
 			return FsPoll::Pending(pending);
 		}
-		FsPoll::Ready(open(path, flags, mode, self.umask))
+		let opened = open(path, flags, mode, self.umask);
+		#[cfg(windows)]
+		if let Err(error) = &opened
+			&& pi_vfs::fifo::may_be_fifo(error)
+			&& let Ok(host) = host_path(path)
+			&& let Err(error) = opened
+		{
+			return FsPoll::Pending(Box::new(super::fifo::open(host.into_owned(), flags, error)));
+		}
+		FsPoll::Ready(opened)
 	}
 
 	fn stat(&mut self, path: &BStr, follow: bool) -> FsPoll<Stat> {

@@ -162,6 +162,8 @@ mod ls;
 mod lsof;
 #[cfg(feature = "util.mkdir")]
 mod mkdir;
+#[cfg(all(feature = "util.mkfifo", windows))]
+mod mkfifo;
 #[cfg(feature = "util.mktemp")]
 mod mktemp;
 #[cfg(feature = "util.mv")]

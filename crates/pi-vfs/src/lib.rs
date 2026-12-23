@@ -35,6 +35,8 @@
 mod canonicalize;
 mod dir;
 mod error;
+#[cfg(windows)]
+pub mod fifo;
 mod file;
 mod fs;
 mod metadata;
