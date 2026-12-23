@@ -1401,7 +1401,7 @@ impl Fs for StdFs {
 	}
 
 	fn unlink(&mut self, path: &BStr) -> FsPoll<()> {
-		FsPoll::Ready(host_path(path).and_then(fs::remove_file))
+		FsPoll::Ready(host_path(path).and_then(|p| pi_vfs::BlockingFs::native().remove_file(p)))
 	}
 
 	fn rename(&mut self, from: &BStr, to: &BStr) -> FsPoll<()> {

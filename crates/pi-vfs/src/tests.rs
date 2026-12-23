@@ -409,6 +409,44 @@ fn native_path_metadata_matches_the_open_file_identity() {
 	}
 }
 
+#[cfg(windows)]
+#[test]
+fn remove_file_removes_a_directory_link_and_no_directory() {
+	fn run(program: &str, args: &[&str]) {
+		let out = std::process::Command::new(program)
+			.args(args)
+			.output()
+			.unwrap();
+		assert!(out.status.success(), "{out:?}");
+	}
+	let dir = TempDir::new("dirlink");
+	// `cmd` takes no verbatim path.
+	let root = std::path::PathBuf::from(dir.0.to_str().unwrap().trim_start_matches(r"\\?\"));
+	let kept = root.join("kept");
+	std::fs::create_dir(&kept).unwrap();
+	std::fs::write(kept.join("file"), "content").unwrap();
+	let empty = root.join("empty");
+	std::fs::create_dir(&empty).unwrap();
+	let link = root.join("link");
+	let fs = BlockingFs::native();
+	for read_only in [false, true] {
+		run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), kept.to_str().unwrap()]);
+		if read_only {
+			run("attrib", &["+R", link.to_str().unwrap(), "/L"]);
+		}
+		fs.remove_file(&link).unwrap();
+		assert!(link.symlink_metadata().is_err());
+	}
+	assert_eq!(std::fs::read(kept.join("file")).unwrap(), b"content");
+	for directory in [&empty, &kept] {
+		let error = fs.remove_file(directory).unwrap_err();
+		assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+		assert!(directory.is_dir());
+	}
+	let error = fs.remove_file(root.join("missing")).unwrap_err();
+	assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
 #[cfg(unix)]
 #[test]
 fn native_canonicalize_matches_uucore_modes() {

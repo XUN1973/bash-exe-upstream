@@ -1218,7 +1218,7 @@ fn count_files(host: &mut Host, paths: &[&OsStr], recursive: bool) -> u64 {
 		}
 		let path = Path::new(p);
 		if let Ok(md) = host.fs().symlink_metadata(&host.resolve(path)) {
-			if md.is_dir() && !is_symlink_dir(&md) {
+			if md.is_dir() {
 				if recursive {
 					total += count_files_in_directory(host, path);
 				}
@@ -1313,8 +1313,6 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 				any_files_processed = true;
 				if metadata.is_dir() {
 					handle_dir(host, file, options, progress_bar.as_ref())
-				} else if is_symlink_dir(&metadata) {
-					remove_dir(host, file, options, progress_bar.as_ref())
 				} else {
 					remove_file(host, file, options, progress_bar.as_ref())
 				}
@@ -1614,7 +1612,7 @@ fn remove_dir(host: &mut Host, path: &Path, options: &Options, progress_bar: Opt
 		return false;
 	}
 
-	// Called to remove a symlink_dir (windows) without "-r"/"-R" or "-d".
+	// Only `-r`, `-R` and `-d` remove directories.
 	if !options.dir && !options.recursive {
 		show_error!(host, "{}", RmError::CannotRemoveIsDirectory(path.as_os_str().to_os_string()));
 		return true;
@@ -1860,16 +1858,6 @@ fn prompt_descend(host: &mut Host, path: &Path) -> bool {
 	prompt_yes!(host, "descend into directory {}?", path.quote())
 }
 
-#[cfg(not(windows))]
-fn is_symlink_dir(_metadata: &Metadata) -> bool {
-	false
-}
-
-#[cfg(windows)]
-fn is_symlink_dir(metadata: &Metadata) -> bool {
-	metadata.file_type().is_symlink_dir()
-}
-
 #[cfg(test)]
 mod tests {
 	use std::{
@@ -1952,6 +1940,43 @@ mod tests {
 
 		assert_eq!(code, 0, "{}", capture.err());
 		assert!(!cwd.path().join("tree").exists());
+	}
+
+	/// `mklink /J`: a junction, which needs no privilege.
+	#[cfg(windows)]
+	fn junction(link: &Path, target: &Path) {
+		let out = std::process::Command::new("cmd")
+			.args(["/c", "mklink", "/J"])
+			.args([link, target])
+			.output()
+			.unwrap();
+		assert!(out.status.success(), "{out:?}");
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn removes_directory_links_and_never_what_they_point_to() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		let kept = root.join("kept");
+		std::fs::create_dir_all(kept.join("sub")).unwrap();
+		std::fs::write(kept.join("sub/file"), b"payload").unwrap();
+		std::fs::create_dir_all(root.join("tree").join("a").join("b")).unwrap();
+		junction(&root.join("tree").join("top"), &kept);
+		junction(&root.join("tree").join("a").join("b").join("deep"), &kept);
+		junction(&root.join("tree").join("a").join("up"), &root.join("tree"));
+		junction(&root.join("tree").join("broken"), &root.join("missing"));
+		junction(&root.join("link"), &kept);
+
+		// A link is no directory: it goes without `-r`.
+		let (code, capture) = run_util::<Rm>(&["-v", "link"], "", root);
+		assert_eq!((code, capture.out().as_str(), capture.err().as_str()), (0, "removed 'link'\n", ""));
+		assert!(root.join("link").symlink_metadata().is_err());
+
+		let (code, capture) = run_util::<Rm>(&["-r", "tree"], "", root);
+		assert_eq!((code, capture.err().as_str()), (0, ""));
+		assert!(!root.join("tree").exists());
+		assert_eq!(std::fs::read(kept.join("sub/file")).unwrap(), b"payload");
 	}
 
 	#[test]
