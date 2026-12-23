@@ -71,10 +71,7 @@ fn an_open_reader_has_later_writers_too() {
 	              -u3 x; echo $?";
 	assert_eq!(run(script), "first\nend\nlate\n1\n");
 	// A writer after the reader closed waits for the next one.
-	assert_eq!(
-		run("for i in 1 2 3 4 5; do echo $i > ff; done & for i in 1 2 3 4 5; do cat ff; done"),
-		"1\n2\n3\n4\n5\n"
-	);
+	assert_eq!(run("for i in 1 2 3 4 5; do echo $i > ff & cat ff; done"), "1\n2\n3\n4\n5\n");
 }
 
 #[test]
@@ -83,4 +80,41 @@ fn a_second_reader_is_refused() {
 		run("exec 3<>ff; cat ff; echo $?"),
 		"cat: ff: another process is reading this FIFO\n1\n"
 	);
+}
+
+#[test]
+fn every_waiting_writer_gets_its_turn() {
+	// More of them than a relay takes at once, in processes of their own.
+	let script = "for i in {1..80}; do \"$BASH\" -c \"echo $i > ff\" & done; sleep 0.5; exec \
+	              3<>ff; for i in {1..80}; do read -t 10 -u3 x && echo $x; done | sort -u | wc -l";
+	assert_eq!(run(script), "80\n");
+}
+
+#[test]
+fn a_killed_or_cancelled_writer_costs_the_others_nothing() {
+	let script = "for i in 1 2 3 4 5 6; do \"$BASH\" -c \"echo $i > ff\" & p[i]=$!; done; sleep \
+	              0.5; kill -9 ${p[1]} ${p[3]} ${p[5]}; timeout 0.2 bash -c 'echo no > ff'; exec \
+	              3<>ff; for i in 1 2 3; do read -t 5 -u3 x && echo $x; done | sort | paste -sd' '";
+	assert_eq!(run(script), "2 4 6\n");
+}
+
+#[test]
+fn a_killed_reader_leaves_the_fifo_free() {
+	let script = "\"$BASH\" -c 'exec 3<>ff; echo ready; sleep 20' > out & p=$!; until [ -s out ]; \
+	              do sleep 0.05; done; kill -9 $p; echo hi > ff & cat ff";
+	assert_eq!(run(script), "hi\n");
+}
+
+#[test]
+fn the_next_reader_waits_for_the_one_that_closes() {
+	let script = "\"$BASH\" -c 'exec 3<>ff; echo ready > out; sleep 0.4' & until [ -s out ]; do \
+	              sleep 0.05; done; cat ff & sleep 0.6; echo hi > ff; wait";
+	assert_eq!(run(script), "hi\n");
+}
+
+#[test]
+fn readers_that_come_and_go_miss_no_writer() {
+	let script = "for i in {1..60}; do \"$BASH\" -c \"echo $i > ff\" & done; : > out; until [ $(wc -l \
+	              < out) = 60 ]; do timeout 5 cat ff >> out || break; done; sort -u out | wc -l";
+	assert_eq!(run(script), "60\n");
 }
