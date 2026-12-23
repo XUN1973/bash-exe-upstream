@@ -387,6 +387,7 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"md5",
 		"md5sum",
 		"mkdir",
+		"mkfifo",
 		"mktemp",
 		"mv",
 		"nc",
