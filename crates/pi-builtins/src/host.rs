@@ -3684,6 +3684,10 @@ mod testing {
 
 	impl MemStream {
 		fn reader(data: Vec<u8>) -> Self {
+			.flat_map(|file| {
+				let exe = cfg!(windows).then(|| file.with_added_extension("exe"));
+				std::iter::once(file).chain(exe)
+			})
 			Self {
 				input:  Arc::new(Mutex::new(io::Cursor::new(data))),
 				output: Arc::new(Mutex::new(Vec::new())),
