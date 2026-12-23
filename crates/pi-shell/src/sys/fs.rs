@@ -729,6 +729,23 @@ fn create_with_mode(
 		let _ = nonblock;
 		o
 	};
+	// `flock` of a descriptor open for appending (`exec 9>>lock`) needs the
+	// right to read or write the file as well; it is opened without when that
+	// is refused.
+	#[cfg(windows)]
+	if flags.contains(OpenFlags::APPEND) && !flags.contains(OpenFlags::READ) {
+		use std::os::windows::fs::OpenOptionsExt as _;
+
+		use windows_sys::Win32::Storage::FileSystem::{
+			FILE_GENERIC_WRITE, FILE_READ_DATA, FILE_WRITE_DATA,
+		};
+		let mut lockable = options();
+		lockable.access_mode(FILE_GENERIC_WRITE & !FILE_WRITE_DATA | FILE_READ_DATA);
+		match lockable.open(path) {
+			Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {},
+			opened => return opened,
+		}
+	}
 	#[cfg(not(unix))]
 	let _ = process_umask;
 	#[cfg(unix)]

@@ -19,6 +19,7 @@ mod calc;
 mod compress;
 mod dump;
 mod files;
+mod flock;
 mod getopt;
 mod net;
 mod patch;
@@ -263,7 +264,7 @@ fn finish(host: &mut Host, argv: Vec<OsString>, usage: &str, run: fn(&mut Host, 
 
 /// Declares the utilities: type, name, usage after the name, body.
 macro_rules! stand_ins {
-	($($ty:ident $name:literal $usage:literal $run:path;)*) => {$(
+	($($ty:ident $name:literal $usage:literal $run:path $(, runs $commands:literal)?;)*) => {$(
 		/// The arguments, as given.
 		#[derive(clap::Parser)]
 		#[command(disable_help_flag = true, disable_version_flag = true)]
@@ -274,6 +275,7 @@ macro_rules! stand_ins {
 
 		impl crate::host::Utility for $ty {
 			const NAME: &'static str = $name;
+			$(const RUNS_COMMANDS: bool = $commands;)?
 
 			/// Past a `--`, clap takes every argument as it is.
 			fn rewrite_argv(mut argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
@@ -308,6 +310,7 @@ stand_ins! {
 	Sync "sync" "[FILE]..." files::sync;
 	Chown "chown" "[-Rhvcf] [OWNER][:[GROUP]] FILE..." files::chown;
 	Chgrp "chgrp" "[-Rhvcf] GROUP FILE..." files::chown;
+	Flock "flock" "[-sxunoF] [-w SECONDS] [-E STATUS] FILE (COMMAND [ARG]... | -c COMMAND) | DESCRIPTOR" flock::run, runs true;
 	Bc "bc" "[-lq] [FILE]..." calc::bc;
 	Expr "expr" "EXPRESSION" calc::expr;
 	Factor "factor" "[NUMBER]..." calc::factor;
