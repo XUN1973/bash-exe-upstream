@@ -52,7 +52,7 @@ pub use windows::{
 	SET_CONSOLE_CODE_PAGE, reuse_consoles, set_console_code_page_if_asked, use_console_code_page,
 };
 #[cfg(windows)]
-pub(crate) use windows::{break_console_groups, cpu_times, has_console_groups};
+pub(crate) use windows::{break_console_groups, check_length, cpu_times, has_console_groups};
 
 #[cfg(unix)]
 use self::unix as imp;

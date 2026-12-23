@@ -949,6 +949,25 @@ fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 	Ok((app, line))
 }
 
+/// Refuses `argv` for the program at `path` when its command line is longer
+/// than Windows takes, or `cmd.exe` for a batch file: that one would start, and
+/// only then fail.
+pub fn check_length(path: &BStr, argv: &[BString]) -> io::Result<()> {
+	// With the NUL.
+	const MAX_CMDLINE: usize = 32767;
+	const MAX_BATCH: usize = 8192;
+	// Quoting makes a character eight at most.
+	if argv.iter().map(|arg| arg.len() + 3).sum::<usize>() < MAX_BATCH / 10 {
+		return Ok(());
+	}
+	let max = if cmdline::is_batch(path) { MAX_BATCH } else { MAX_CMDLINE };
+	// Any other error is the start's to report.
+	match command(path, argv) {
+		Ok((_, line)) if line.len() > max => Err(io::ErrorKind::ArgumentListTooLong.into()),
+		_ => Ok(()),
+	}
+}
+
 /// Variables a Windows program cannot start without (`SYSTEMROOT`: Node's
 /// and Python's random numbers): added from this process's when the
 /// command's environment has none, as Cygwin does, so `env -i node` runs.

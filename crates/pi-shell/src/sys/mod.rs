@@ -66,7 +66,7 @@ pub use crate::sys::spawn::{
 	SET_CONSOLE_CODE_PAGE, reuse_consoles, set_console_code_page_if_asked, use_console_code_page,
 };
 #[cfg(windows)]
-pub(crate) use crate::sys::spawn::{break_console_groups, cpu_times};
+pub(crate) use crate::sys::spawn::{break_console_groups, check_length, cpu_times};
 pub use crate::sys::{
 	fs::{StdFile, StdFs, std_stream},
 	park::Parker,
