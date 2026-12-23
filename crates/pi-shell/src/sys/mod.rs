@@ -56,6 +56,7 @@ pub mod signal;
 #[cfg(unix)]
 pub mod socket;
 mod spawn;
+mod tcp;
 pub mod tty;
 pub mod uname;
 pub mod user;

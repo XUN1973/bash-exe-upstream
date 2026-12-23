@@ -1385,6 +1385,9 @@ impl Fs for StdFs {
 		if let Some(device) = Device::named(path) {
 			return FsPoll::Ready(Ok(Box::new(device)));
 		}
+		if let Some(connecting) = super::tcp::open(path) {
+			return connecting;
+		}
 		#[cfg(unix)]
 		if flags.contains(OpenFlags::WRITE) && !flags.contains(OpenFlags::READ) {
 			match open_for_writing(path, flags, mode, self.umask) {
