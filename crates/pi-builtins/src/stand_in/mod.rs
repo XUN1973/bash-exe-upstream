@@ -18,6 +18,7 @@ mod archive;
 mod calc;
 mod compress;
 mod dump;
+mod envsubst;
 mod files;
 mod flock;
 mod getopt;
@@ -328,6 +329,7 @@ stand_ins! {
 	Shuf "shuf" "[-erz] [-i LOW-HIGH] [-n COUNT] [-o FILE] [FILE | ARG...]" text::shuf;
 	Tsort "tsort" "[FILE]" text::tsort;
 	Sum "sum" "[-rs] [FILE]..." text::sum;
+	Envsubst "envsubst" "[-v] ['$NAME ${NAME}...']" envsubst::run;
 	Dos2unix "dos2unix" "[-kq] [-n IN OUT] [FILE]..." text::dos2unix;
 	Unix2dos "unix2dos" "[-kq] [-n IN OUT] [FILE]..." text::unix2dos;
 	Iconv "iconv" "[-cl] [-f FROM] [-t TO] [-o FILE] [FILE]..." text::iconv;
