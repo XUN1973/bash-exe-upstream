@@ -5,11 +5,12 @@
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::{
+	borrow::Cow,
 	ffi::{OsStr, OsString},
 	fmt,
 	io::{self, Read, Write},
 	ops::BitOr,
-	path::{Component, MAIN_SEPARATOR, Path, PathBuf, Prefix},
+	path::{Path, PathBuf},
 };
 
 use clap::{
@@ -647,13 +648,13 @@ enum RmError {
 	MayNotAbbreviateNoPreserveRoot,
 }
 
-/// Lexically normalized operand for verbose output; URL operands keep their
-/// `scheme://` root.
-fn display_path(path: &Path) -> PathBuf {
+/// The operand for verbose output, as it was given; a URL lexically
+/// normalized, keeping its `scheme://` root.
+fn display_path(path: &Path) -> Cow<'_, Path> {
 	if is_virtual_path(path) {
-		normalize_lexically(path)
+		Cow::Owned(normalize_lexically(path))
 	} else {
-		uucore::fs::normalize_path(path)
+		Cow::Borrowed(path)
 	}
 }
 
@@ -1737,27 +1738,7 @@ fn prompt_file_permission_readonly(host: &mut Host, path: &Path, options: &Optio
 /// , '../..'. A Windows drive-relative operand counts by its remainder: `C:`
 /// alone names that drive's current directory, so it is refused like `.`.
 fn path_is_current_or_parent_directory(path: &Path) -> bool {
-	let mut components = path.components();
-	if let Some(Component::Prefix(prefix)) = components.next()
-		&& matches!(prefix.kind(), Prefix::Disk(_))
-		&& !path.has_root()
-	{
-		let rest = components.as_path();
-		return rest.is_empty() || path_is_current_or_parent_directory(rest);
-	}
-	let path_str = os_bytes(path.as_os_str());
-	let dir_separator = MAIN_SEPARATOR as u8;
-	if let Some(path_bytes) = path_str {
-		return path_bytes == *b"."
-			|| path_bytes == ([b'.', dir_separator])
-			|| path_bytes == *b".."
-			|| path_bytes == ([b'.', b'.', dir_separator])
-			|| path_bytes.ends_with(&[dir_separator, b'.'])
-			|| path_bytes.ends_with(&[dir_separator, b'.', b'.'])
-			|| path_bytes.ends_with(&[dir_separator, b'.', dir_separator])
-			|| path_bytes.ends_with(&[dir_separator, b'.', b'.', dir_separator]);
-	}
-	false
+	os_bytes(path.as_os_str()).is_some_and(pi_vfs::posix::names_current_or_parent)
 }
 
 // For directories finding if they are writable or not is a hassle. In Unix we
@@ -1822,36 +1803,19 @@ fn clean_trailing_slashes(path: &Path) -> &Path {
 	if is_virtual_path(path) && parent_path(path).is_none() {
 		return path;
 	}
-	let path_str = os_bytes(path.as_os_str());
-	let dir_separator = MAIN_SEPARATOR as u8;
-
-	if let Some(path_bytes) = path_str {
-		let mut idx = if path_bytes.len() > 1 {
-			path_bytes.len() - 1
-		} else {
-			return path;
-		};
-		// Checks if element at the end is a '/'
-		if path_bytes[idx] == dir_separator {
-			for i in (1..path_bytes.len()).rev() {
-				// Will break at the start of the continuous sequence of '/', eg: "abc//////" ,
-				// will break at "abc/", this will clean ////// to the root '/', so we have
-				// to be careful to not delete the root.
-				if path_bytes[i - 1] != dir_separator {
-					idx = i;
-					break;
-				}
-			}
-			#[cfg(unix)]
-			return Path::new(OsStr::from_bytes(&path_bytes[0..=idx]));
-
-			#[cfg(not(unix))]
-			// `os_bytes` returns `None` for non-UTF-8 strings off Unix, so this
-			// byte slice is valid UTF-8.
-			return Path::new(std::str::from_utf8(&path_bytes[0..=idx]).unwrap());
-		}
+	let Some(bytes) = os_bytes(path.as_os_str()) else {
+		return path;
+	};
+	let trimmed = pi_vfs::posix::trim_end(bytes);
+	if trimmed.len() == bytes.len() {
+		return path;
 	}
-	path
+	// One separator stays: with it a link to a directory is the directory.
+	#[cfg(unix)]
+	return Path::new(OsStr::from_bytes(&bytes[..=trimmed.len()]));
+	#[cfg(not(unix))]
+	// Off Unix `os_bytes` gives UTF-8, and a separator is ASCII.
+	Path::new(std::str::from_utf8(&bytes[..=trimmed.len()]).unwrap())
 }
 
 fn prompt_descend(host: &mut Host, path: &Path) -> bool {
@@ -1908,9 +1872,28 @@ mod tests {
 		assert!(process_file.path().exists());
 	}
 
+	#[test]
+	fn the_current_directory_is_refused_however_spelled() {
+		let cwd = tempdir().unwrap();
+		std::fs::create_dir_all(cwd.path().join("sub/deep")).unwrap();
+		std::fs::write(cwd.path().join("keep"), b"x").unwrap();
+		let mut spellings = vec![".", "./", ".//", "..", "../", "sub/.", "sub/./", "sub/..", "sub/../"];
+		if cfg!(windows) {
+			spellings.extend([".\\", "..\\", "sub\\.", "sub\\..\\", "sub/.\\"]);
+		}
+		for path in spellings {
+			let (code, capture) = run_util::<Rm>(&["-rf", path], "", cwd.path());
+			assert_eq!(code, 1, "{path}");
+			assert!(capture.err().contains("refusing to remove '.' or '..' directory"), "{path}: {}", capture.err());
+			assert!(cwd.path().join("keep").exists() && cwd.path().join("sub/deep").exists(), "{path}");
+		}
+		let (code, _) = run_util::<Rm>(&["-r", "sub//"], "", cwd.path());
+		assert_eq!((code, cwd.path().join("sub").exists()), (0, false));
+	}
+
 	#[cfg(windows)]
 	#[test]
-	fn drive_relative_operands_resolve_against_host_cwd() {
+	fn a_drive_is_the_host_cwd_and_a_name_after_it_a_file() {
 		let cwd = tempdir().unwrap();
 		let sentinel = cwd.path().join("sentinel");
 		std::fs::write(&sentinel, b"keep me").unwrap();
@@ -1923,10 +1906,11 @@ mod tests {
 		assert!(capture.err().contains("refusing to remove '.' or '..' directory"), "{}", capture.err());
 		assert!(sentinel.is_file());
 
+		// `C:child` is a name of its own, not the child of `C:`.
 		let child = format!("{drive}child");
 		let (code, capture) = run_util::<Rm>(&["-r", child.as_str()], "", cwd.path());
-		assert_eq!(code, 0, "{}", capture.err());
-		assert!(!cwd.path().join("child").exists());
+		assert_eq!(code, 1, "{}", capture.err());
+		assert!(cwd.path().join("child").exists());
 		assert!(sentinel.is_file());
 	}
 
