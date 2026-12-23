@@ -60,6 +60,15 @@ fn zstd_keeps_its_input_and_takes_levels() {
 }
 
 #[test]
+fn envsubst_replaces_plain_names_only() {
+	let here = dir();
+	let text = "$ $1 ${A:-x} ${A $$ $NO_SUCH_NAME.";
+	assert_eq!(sh::<Envsubst>("envsubst", text, here.path()), (0, "$ $1 ${A:-x} ${A $$ .".into()));
+	assert_eq!(sh::<Envsubst>("envsubst $B", text, here.path()), (0, text.into()));
+	assert_eq!(sh::<Envsubst>("envsubst -v $A${B}", "", here.path()), (0, "A\nB\n".into()));
+}
+
+#[test]
 fn flock_says_what_is_wrong() {
 	let here = dir();
 	for (line, status) in [("flock 99", 65), ("flock", 64), ("flock x", 64), ("flock -w x 9", 64), ("flock no/l true", 66)] {

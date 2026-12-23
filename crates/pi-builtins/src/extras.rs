@@ -140,6 +140,7 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "csplit" stand_in::Csplit;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "dos2unix" stand_in::Dos2unix;
 			async_stand_in [all(feature = "util.stand-ins", any(unix, windows))] "egrep" stand_in::Egrep;
+			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "envsubst" stand_in::Envsubst;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "expr" stand_in::Expr;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "factor" stand_in::Factor;
 			async_stand_in [all(feature = "util.stand-ins", any(unix, windows))] "fgrep" stand_in::Fgrep;
