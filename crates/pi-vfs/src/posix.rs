@@ -102,7 +102,8 @@ pub fn names_current_or_parent(path: &[u8]) -> bool {
 /// What a POSIX path that Windows has under another name stands for, with `/`
 /// separators: `/c/x` and `/mnt/c/x` are `C:/x`, `/tmp/x` is in `temp_dir`,
 /// `/dev/null` is `NUL`, `/etc` and the network tables in it are the
-/// system's own (`/etc/hosts`), as in Git Bash. `None` for any other path, and
+/// system's own (`/etc/hosts`), as in Git Bash; for `/proc` see
+/// `crate::proc`. `None` for any other path, and
 /// for one that leaves `/tmp` through `..`.
 pub fn alias(path: &[u8], temp_dir: impl FnOnce() -> String) -> Option<Vec<u8>> {
 	if path == b"/dev/null" {
@@ -120,6 +121,10 @@ pub fn alias(path: &[u8], temp_dir: impl FnOnce() -> String) -> Option<Vec<u8>> 
 		let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:/Windows".to_owned());
 		let folder = format!("{}/System32/drivers/etc", root.replace('\\', "/"));
 		return Some([folder.as_bytes(), name].concat());
+	}
+	#[cfg(windows)]
+	if let Some(path) = crate::proc::alias(path) {
+		return Some(path);
 	}
 	// Windows would take the directory last used on the drive.
 	if let &[letter, b':'] = path

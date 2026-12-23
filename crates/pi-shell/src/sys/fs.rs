@@ -633,7 +633,12 @@ fn stat_of(meta: &fs::Metadata) -> Stat {
 #[cfg(windows)]
 fn stat_with_id(meta: &pi_vfs::Metadata, path: Option<&Path>) -> io::Result<Stat> {
 	use std::hash::{DefaultHasher, Hash, Hasher};
-	let native = meta.native().ok_or(io::ErrorKind::Unsupported)?;
+	let Some(native) = meta.native() else {
+		// A device's, or one of `pi_vfs::proc`.
+		return path
+			.map(|path| crate::vfs::stat_of(meta, path))
+			.ok_or_else(|| io::ErrorKind::Unsupported.into());
+	};
 	let stat = stat_of(native);
 	let kind = if meta.file_type().is_fifo() {
 		StatKind::Fifo
@@ -658,6 +663,10 @@ fn open(path: &BStr, flags: OpenFlags, mode: u32, umask: Option<u32>) -> io::Res
 		return server;
 	}
 	let path = open_path(path, flags)?;
+	#[cfg(windows)]
+	if let Some(opened) = pi_vfs::proc::open(&path, flags.contains(OpenFlags::WRITE)) {
+		return Ok(Box::new(StdFile::opened(opened?, flags)));
+	}
 	let file = create_with_mode(&path, flags, mode, umask, false)
 		.map_err(|error| pi_vfs::posix::open_error(&path, error))?;
 	Ok(Box::new(StdFile::opened(file, flags)))
@@ -950,6 +959,14 @@ fn access(path: &BStr, mode: Access) -> io::Result<()> {
 			};
 		}
 		let p = host_path(path)?;
+		if pi_vfs::proc::is_one(&p) {
+			return pi_vfs::BlockingFs::native().access(
+				&p,
+				false,
+				mode.contains(Access::WRITE),
+				mode.contains(Access::EXEC),
+			);
+		}
 		let meta = fs::metadata(&p)?;
 		if mode.contains(Access::WRITE) && meta.permissions().readonly() {
 			return Err(io::ErrorKind::PermissionDenied.into());
@@ -959,6 +976,16 @@ fn access(path: &BStr, mode: Access) -> io::Result<()> {
 		}
 		Ok(())
 	}
+}
+
+fn canonicalize(path: Cow<'_, Path>) -> io::Result<std::path::PathBuf> {
+	#[cfg(windows)]
+	if pi_vfs::proc::is_one(&path) {
+		return pi_vfs::proc::read_link(&path)
+			.and_then(Result::ok)
+			.map_or_else(|| Ok(path.into_owned()), fs::canonicalize);
+	}
+	fs::canonicalize(path)
 }
 
 /// Directory listing collected up front (a local readdir).
@@ -971,6 +998,21 @@ impl DirIter for StdDir {
 }
 
 fn read_dir(path: &BStr) -> io::Result<Box<dyn DirIter>> {
+	#[cfg(windows)]
+	if let path = host_path(path)?
+		&& pi_vfs::proc::is_one(&path)
+	{
+		let entries: Vec<_> = pi_vfs::BlockingFs::native()
+			.read_dir(&path)?
+			.map(|e| {
+				e.map(|e| DirEntry {
+					name: BString::from(e.file_name().into_encoded_bytes()),
+					kind: None,
+				})
+			})
+			.collect();
+		return Ok(Box::new(StdDir(entries.into_iter())));
+	}
 	let entries: Vec<io::Result<DirEntry>> = fs::read_dir(&*host_path(path)?)?
 		.map(|e| {
 			e.map(|e| DirEntry {
@@ -1308,6 +1350,7 @@ impl Fs for StdFs {
 	fn stat_plain(&mut self, path: &BStr) -> FsPoll<Stat> {
 		if path.as_bytes() != b"/dev/null"
 			&& let Ok(host) = host_path(path)
+			&& !pi_vfs::proc::is_one(&host)
 			&& let Some(stat) = stat_entry(&host)
 		{
 			return FsPoll::Ready(stat);
@@ -1404,13 +1447,13 @@ impl Fs for StdFs {
 	fn readlink(&mut self, path: &BStr) -> FsPoll<BString> {
 		FsPoll::Ready(
 			host_path(path)
-				.and_then(fs::read_link)
-				.map(|p| engine_path(&pi_vfs::names::from_host(p))),
+				.and_then(|p| pi_vfs::BlockingFs::native().read_link(&p))
+				.map(|p| engine_path(&p)),
 		)
 	}
 
 	fn realpath(&mut self, path: &BStr) -> FsPoll<BString> {
-		FsPoll::Ready(host_path(path).and_then(fs::canonicalize).map(|p| {
+		FsPoll::Ready(host_path(path).and_then(canonicalize).map(|p| {
 			// `C:/x`, not `\\?\C:\x`, where both name the file.
 			let p = engine_path(&pi_vfs::names::from_host(p));
 			if cfg!(windows) {

@@ -1130,7 +1130,7 @@ impl Fs {
 	pub async fn read_link(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
 		let path = path.as_ref();
 		match self.route(path)? {
-			Route::Native => std::fs::read_link(names::file(path))
+			Route::Native => native::read_link(&names::file(path))
 				.map(names::from_host)
 				.map_err(posix::error),
 			Route::Provider(provider) => self.guard(provider.read_link(path)).await,
@@ -1775,7 +1775,7 @@ impl BlockingFs {
 	pub fn read_link(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
 		let path = path.as_ref();
 		match self.fs.route(path)? {
-			Route::Native => std::fs::read_link(names::file(path))
+			Route::Native => native::read_link(&names::file(path))
 				.map(names::from_host)
 				.map_err(posix::error),
 			Route::Provider(provider) => self.run(provider.read_link(path)),
