@@ -177,6 +177,7 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "unix2dos" stand_in::Unix2dos;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "unxz" stand_in::Unxz;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "unzip" stand_in::Unzip;
+			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "unzstd" stand_in::Unzstd;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "wget" stand_in::Wget;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "who" stand_in::Who;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "xdg-open" stand_in::XdgOpen;
@@ -185,6 +186,8 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "xzcat" stand_in::Xzcat;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "zcat" stand_in::Zcat;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "zip" stand_in::Zip;
+			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "zstd" stand_in::Zstd;
+			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "zstdcat" stand_in::Zstdcat;
 		}
 	};
 }
