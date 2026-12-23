@@ -1475,7 +1475,7 @@ pub fn startup_values(
 	} else {
 		BString::default()
 	};
-	let defaults: [(&'static [u8], BString); 17] = [
+	let defaults: [(&'static [u8], BString); 18] = [
 		(b"IFS", BString::from(" \t\n")),
 		(b"PS2", BString::from("> ")),
 		(b"PS4", BString::from("+ ")),
@@ -1488,6 +1488,7 @@ pub fn startup_values(
 		(b"UID", BString::from(user.uid.to_string())),
 		(b"EUID", BString::from(user.euid.to_string())),
 		(b"HOSTTYPE", BString::from(std::env::consts::ARCH)),
+		(b"MACHTYPE", BString::from(crate::bash::invocation::machtype())),
 		// Git Bash's (MSYS2's), which scripts test for Windows
 		// (`[[ $OSTYPE == msys* ]]`).
 		(
