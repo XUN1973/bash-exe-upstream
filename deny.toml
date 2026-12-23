@@ -33,6 +33,8 @@ allow = [
     "MIT-0",
     "Unicode-3.0",
     "Zlib",
+    # SQLite: public domain.
+    "blessing",
 ]
 # Copyleft exceptions stay package-scoped: distributions disclose source
 # availability in the native addon's notices

@@ -14,6 +14,8 @@ use futures::future::BoxFuture;
 
 #[allow(unused_imports, reason = "the table names whichever modules the enabled features compile")]
 use super::*;
+#[cfg(all(feature = "util.sqlite3", any(unix, windows)))]
+pub use crate::stand_in::RUN_SQLITE3;
 pub use crate::{
 	host::{CommandRunner, CommandStatus, EnvChange, Invocation, ShellCommand},
 	openfile::Fd,
@@ -168,6 +170,7 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "shred" stand_in::Shred;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "shuf" stand_in::Shuf;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "split" stand_in::Split;
+			stand_in [all(feature = "util.sqlite3", any(unix, windows))] "sqlite3" stand_in::Sqlite3;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "start" stand_in::Start;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "stty" stand_in::Stty;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "sum" stand_in::Sum;

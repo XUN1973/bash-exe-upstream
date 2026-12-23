@@ -162,7 +162,9 @@ version = "0.3.0"
 dependencies = [
  "bstr",
  "mimalloc",
+ "pi-builtins",
  "pi-shell",
+ "sqlite3-shell",
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
@@ -2613,6 +2615,13 @@ name = "spin"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
+
+[[package]]
+name = "sqlite3-shell"
+version = "3.55.0"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "stable_deref_trait"

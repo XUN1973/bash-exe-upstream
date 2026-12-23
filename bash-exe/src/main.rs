@@ -43,6 +43,14 @@ fn main() -> ExitCode {
 		if pi_shell::sys::set_console_code_page_if_asked(&args) {
 			return ExitCode::SUCCESS;
 		}
+		if args
+			.get(1)
+			.is_some_and(|arg| arg == pi_builtins::extras::RUN_SQLITE3)
+		{
+			let args = args.into_iter().skip(2);
+			let status = sqlite3_shell::run(args.map(|arg| arg.to_string_lossy().into_owned()));
+			return ExitCode::from((status & 0xff) as u8);
+		}
 		prepare_windows();
 	}
 	let rest = args.get(1..).unwrap_or_default();

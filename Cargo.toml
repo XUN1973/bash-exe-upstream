@@ -11,6 +11,7 @@ members = [
    "crates/vendor/jaq-core",
    "crates/vendor/jaq-json",
    "crates/vendor/jaq-std",
+   "crates/vendor/sqlite3-shell",
 ]
 resolver = "3"
 

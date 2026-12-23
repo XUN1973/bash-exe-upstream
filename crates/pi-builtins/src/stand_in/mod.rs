@@ -13,6 +13,10 @@ use std::{
 };
 
 use crate::host::{Host, strip_errno};
+#[cfg(feature = "util.sqlite3")]
+pub(crate) use sqlite3::Sqlite3;
+#[cfg(feature = "util.sqlite3")]
+pub use sqlite3::RUN_SQLITE3;
 
 mod archive;
 mod calc;
@@ -25,6 +29,8 @@ mod getopt;
 mod net;
 mod patch;
 mod split;
+#[cfg(feature = "util.sqlite3")]
+mod sqlite3;
 mod system;
 mod text;
 
