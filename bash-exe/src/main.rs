@@ -73,6 +73,8 @@ fn main() -> ExitCode {
 /// - Python reads and writes UTF-8 (`PYTHONUTF8=1`), not the ANSI code page,
 ///   unless `PYTHONUTF8` or `PYTHONIOENCODING` says otherwise.
 /// - `SHELL` is this bash, unless set: what `"$SHELL" -c …` runs.
+/// - `HOME` is the user's folder, unless set, as Git Bash has it: scripts in
+///   any language read it.
 #[cfg(windows)]
 fn prepare_windows() {
 	let Ok(exe) = env::current_exe() else { return };
@@ -85,6 +87,11 @@ fn prepare_windows() {
 		}
 		if env::var_os("SHELL").is_none() {
 			env::set_var("SHELL", exe.to_string_lossy().replace('\\', "/"));
+		}
+		if env::var_os("HOME").is_none_or(|home| home.is_empty())
+			&& let Some(home) = env::var_os("USERPROFILE")
+		{
+			env::set_var("HOME", home.to_string_lossy().replace('\\', "/"));
 		}
 	}
 }
