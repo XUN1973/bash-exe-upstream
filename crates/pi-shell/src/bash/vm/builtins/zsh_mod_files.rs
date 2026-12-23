@@ -184,8 +184,14 @@ pub(super) fn host_path(ctx: &Ctx<'_, '_>, name: &[u8]) -> BString {
 	if crate::bash::fs::url_root_len(&abs).is_some() {
 		return abs;
 	}
-	let mut out = BString::from("/");
-	for part in abs.split(|&c| c == b'/') {
+	kernel_path(&abs, cfg!(windows))
+}
+
+/// The absolute `abs` without its `.` components and repeated slashes.
+fn kernel_path(abs: &[u8], windows: bool) -> BString {
+	let (root, rest) = abs.split_at(super::zsh_dir::root_len(abs, windows));
+	let mut out = BString::from(root);
+	for part in rest.split(|&c| c == b'/') {
 		if part.is_empty() || part == b"." {
 			continue;
 		}
@@ -991,6 +997,15 @@ fn replace_prompt(ctx: &Ctx<'_, '_>, cs: Charset, qn: &[u8], mode: Option<u32>) 
 		None => p.extend_from_slice(b"'? "),
 	}
 	p
+	#[test]
+	fn kernel_paths_keep_their_root() {
+		assert_eq!(kernel_path(b"/a//./b/../c/", false), "/a/b/../c/");
+		assert_eq!(kernel_path(b"//", false), "/");
+		assert_eq!(kernel_path(b"E:/t//./b/", true), "E:/t/b/");
+		assert_eq!(kernel_path(b"E:/", true), "E:/");
+		assert_eq!(kernel_path(b"//srv/share/./a//b", true), "//srv/share/a/b");
+	}
+
 }
 
 #[cfg(test)]
