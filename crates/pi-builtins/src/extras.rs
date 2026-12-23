@@ -14,8 +14,8 @@ use futures::future::BoxFuture;
 
 #[allow(unused_imports, reason = "the table names whichever modules the enabled features compile")]
 use super::*;
-#[cfg(all(feature = "util.sqlite3", any(unix, windows)))]
-pub use crate::stand_in::RUN_SQLITE3;
+#[cfg(all(feature = "util.stand-ins", any(unix, windows)))]
+pub use crate::stand_in::{RUN_SQLITE3, use_sqlite3};
 pub use crate::{
 	host::{CommandRunner, CommandStatus, EnvChange, Invocation, ShellCommand},
 	openfile::Fd,
@@ -170,7 +170,6 @@ macro_rules! for_each_extra {
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "shred" stand_in::Shred;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "shuf" stand_in::Shuf;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "split" stand_in::Split;
-			stand_in [all(feature = "util.sqlite3", any(unix, windows))] "sqlite3" stand_in::Sqlite3;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "start" stand_in::Start;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "stty" stand_in::Stty;
 			stand_in [all(feature = "util.stand-ins", any(unix, windows))] "sum" stand_in::Sum;
@@ -273,8 +272,17 @@ macro_rules! extra_table {
 	}};
 }
 
-/// Every extra compiled into this build.
-static EXTRAS: LazyLock<Vec<Extra>> = LazyLock::new(|| for_each_extra!(extra_table));
+/// Every extra compiled into this build, and `sqlite3` in a program that has
+/// it ([`use_sqlite3`]).
+static EXTRAS: LazyLock<Vec<Extra>> = LazyLock::new(|| {
+	#[allow(unused_mut, reason = "nothing to add without the stand-ins")]
+	let mut table = for_each_extra!(extra_table);
+	#[cfg(all(feature = "util.stand-ins", any(unix, windows)))]
+	if stand_in::sqlite3_is_offered() {
+		table.push(extra_row!(stand_in, "sqlite3", stand_in::Sqlite3));
+	}
+	table
+});
 
 fn find(name: &str) -> Option<&'static Extra> {
 	EXTRAS.iter().find(|extra| extra.name == name)

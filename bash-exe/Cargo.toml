@@ -23,7 +23,7 @@ pi-shell.workspace = true
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-pi-builtins = { workspace = true, features = ["util.sqlite3"] }
+pi-builtins.workspace = true
 sqlite3-shell = { path = "../crates/vendor/sqlite3-shell" }
 windows-sys.workspace = true
 
