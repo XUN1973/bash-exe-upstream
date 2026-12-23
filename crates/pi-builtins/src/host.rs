@@ -746,6 +746,10 @@ impl pi_vfs::FileHandle for Device {
 		Ok(buf.len())
 	}
 
+	fn closes_on_drop(&self) -> bool {
+		true
+	}
+
 	async fn write(&self, buf: &[u8]) -> io::Result<usize> {
 		Ok(buf.len())
 	}
@@ -783,6 +787,10 @@ pub(crate) fn normalize_shell_path(path: &Path) -> std::borrow::Cow<'_, Path> {
 		}
 	}
 	#[cfg(not(windows))]
+
+	fn closes_on_drop(&self) -> bool {
+		true
+	}
 	{
 		std::borrow::Cow::Borrowed(path)
 	}
