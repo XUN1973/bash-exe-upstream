@@ -23,6 +23,8 @@ mod host;
 pub use host::read_process_umask;
 #[cfg(windows)]
 pub use host::console_creation_flags;
+#[cfg(any(feature = "util.awk", feature = "util.sed", feature = "util.grep"))]
+mod posix_re;
 mod openfile;
 mod stdio;
 /// The shell's locale categories, shared by the locale-aware utilities.
