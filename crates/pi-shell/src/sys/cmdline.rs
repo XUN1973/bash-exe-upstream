@@ -79,19 +79,26 @@ fn append_arg(out: &mut Vec<u16>, arg: &str, force_quotes: bool) {
 	}
 }
 
+/// Append `argv[0]`, always quoted.
+fn append_program(out: &mut Vec<u16>, prog: &str) -> Result<(), CmdlineError> {
+	if prog.contains('"') {
+		return Err(CmdlineError::QuoteInProgram { name: prog.to_owned() });
+	}
+	out.push(u16::from(b'"'));
+	push_str(out, prog);
+	out.push(u16::from(b'"'));
+	Ok(())
+}
+
 /// The command line for `argv` (`argv[0]` first, always quoted), without a
-/// trailing NUL.
+/// trailing NUL. The program is spelled with `\`: `cmd.exe` looks for its
+/// switches in all of the line, and finds `/c` in
+/// `C:/Windows/System32/cmd.exe`.
 pub fn command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, CmdlineError> {
 	let mut out = Vec::new();
 	let mut args = argv.iter();
 	if let Some(prog) = args.next() {
-		let prog = text(prog.as_ref().as_bstr())?;
-		if prog.contains('"') {
-			return Err(CmdlineError::QuoteInProgram { name: prog.to_owned() });
-		}
-		out.push(u16::from(b'"'));
-		push_str(&mut out, prog);
-		out.push(u16::from(b'"'));
+		append_program(&mut out, &text(prog.as_ref().as_bstr())?.replace('/', "\\"))?;
 	}
 	for arg in args {
 		out.push(u16::from(b' '));
@@ -133,7 +140,10 @@ fn append_msys_arg(out: &mut Vec<u16>, mut arg: &str) {
 /// [`command_line`] for a program on the MSYS2 or Cygwin runtime (Git's
 /// `usr/bin`).
 pub fn msys_command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, CmdlineError> {
-	let mut out = command_line(argv.get(..1).unwrap_or_default())?;
+	let mut out = Vec::new();
+	if let Some(prog) = argv.first() {
+		append_program(&mut out, text(prog.as_ref().as_bstr())?)?;
+	}
 	for arg in argv.iter().skip(1) {
 		out.push(u16::from(b' '));
 		append_msys_arg(&mut out, text(arg.as_ref().as_bstr())?);
@@ -348,6 +358,11 @@ mod tests {
 	#[test]
 	fn unrepresentable_arguments_are_refused() {
 		assert_eq!(command_line(&["p", "a\0b"]), Err(CmdlineError::Nul));
+		assert_eq!(
+			String::from_utf16(&command_line(&["C:/Windows/System32/cmd.exe", "/c"]).unwrap())
+				.unwrap(),
+			r#""C:\Windows\System32\cmd.exe" /c"#
+		);
 		assert!(matches!(command_line(&["p\"q"]), Err(CmdlineError::QuoteInProgram { .. })));
 		assert!(matches!(
 			command_line(&[&b"p"[..], &b"\xff"[..]]),

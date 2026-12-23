@@ -35,7 +35,8 @@ use crate::{
 	tools::{SpawnLog, ToolConfig},
 };
 
-mod urls;
+pub(crate) mod spool;
+pub(crate) mod urls;
 
 /// Time between TERM and KILL when a running external is abandoned (a cancel
 /// unwinds the command that waits for it): pi's `TERM_GRACE`.
@@ -615,19 +616,28 @@ impl crate::bash::Host for PiHost {
 	/// only after the resolution succeeded, so dropping it earlier spawns
 	/// nothing. Any other spawn launches at once and returns a ready future.
 	fn spawn(&mut self, spec: SpawnSpec<'_>) -> SpawnFuture {
-		let Some(fs) = self
+		let fs = self
 			.vfs
 			.as_ref()
 			.filter(|_| urls::names_url(&spec))
-			.map(crate::vfs::VfsFs::filesystem)
-		else {
+			.map(crate::vfs::VfsFs::filesystem);
+		let patience = spool::wanted(&spec)
+			.then(|| self.timer(Deadline(self.now_ns() + spool::PATIENCE.as_nanos() as u64)));
+		if fs.is_none() && patience.is_none() {
 			return Box::pin(std::future::ready(self.launcher.launch(spec)));
-		};
+		}
 		let launcher = self.launcher.clone();
-		let (names, rest) = urls::split(spec);
+		let (mut names, mut rest) = urls::split(spec);
 		Box::pin(async move {
-			let hosted = urls::resolve(&fs, &names).await?;
-			rest.launch(&hosted, |spec| launcher.launch(spec))
+			if let Some(fs) = fs {
+				names = urls::resolve(&fs, &names).await?;
+			}
+			let files = match patience {
+				Some(patience) => spool::collect(&mut names, &mut rest, patience).await,
+				None => Vec::new(),
+			};
+			let child = rest.launch(&names, |spec| launcher.launch(spec))?;
+			Ok(spool::keep(child, files))
 		})
 	}
 
@@ -660,8 +670,7 @@ impl crate::bash::Host for PiHost {
 		}
 		#[cfg(not(unix))]
 		{
-			let _ = signal;
-			Err(io::ErrorKind::Unsupported.into())
+			crate::sys::signal::signal_process(pid, signal)
 		}
 	}
 
@@ -787,6 +796,11 @@ impl crate::bash::Host for PiHost {
 
 	fn rlimit(&self, res: Rlimit) -> io::Result<(Option<u64>, Option<u64>)> {
 		crate::sys::rlimit::get(res)
+	}
+
+	#[cfg(windows)]
+	fn cpu_times(&self) -> io::Result<crate::bash::CpuTimes> {
+		crate::sys::cpu_times()
 	}
 
 	#[cfg(unix)]
