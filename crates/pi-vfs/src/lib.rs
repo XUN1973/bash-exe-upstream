@@ -32,6 +32,8 @@
 //! (or call [`File::close`]/[`File::close_async`]) wherever ordering or close
 //! errors matter.
 
+#[cfg(windows)]
+pub mod blocked_read;
 mod canonicalize;
 mod dir;
 mod error;

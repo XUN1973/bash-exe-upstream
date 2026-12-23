@@ -57,7 +57,7 @@ use pi_vfs::{BlockingFs, Metadata, absolute_path};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(windows)]
-use crate::blocked_read::BlockedReads;
+use pi_vfs::blocked_read::BlockedReads;
 #[cfg(any(unix, windows))]
 use crate::openfile::DescriptorPath;
 use crate::{
@@ -2020,7 +2020,7 @@ impl Read for Stdin {
 		match (&self.file, &self.cancel.token) {
 			(OpenFile::Vfs(file), Some(token)) => file.read_until_cancelled(buf, token),
 			#[cfg(windows)]
-			_ => self.cancel.reads.read(&mut self.file, buf),
+			_ => crate::openfile::read_endable(&mut self.file, buf, &self.cancel.reads),
 			#[cfg(not(windows))]
 			_ => self.file.read(buf),
 		}

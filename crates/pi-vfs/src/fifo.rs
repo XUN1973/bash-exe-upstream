@@ -286,18 +286,6 @@ fn available(file: &File) -> Option<u32> {
 	(ok != 0).then_some(available)
 }
 
-/// Waits until a read of `file` does not block, when it is a pipe, failing
-/// with [`crate::cancelled`] once `is_cancelled`.
-pub(crate) fn wait_readable(file: &File, is_cancelled: impl Fn() -> bool) -> io::Result<()> {
-	while available(file) == Some(0) {
-		if is_cancelled() {
-			return Err(cancelled());
-		}
-		thread::sleep(Duration::from_millis(1));
-	}
-	Ok(())
-}
-
 /// The thread between a FIFO's writers and its reader.
 struct Relay {
 	name:     Vec<u16>,
