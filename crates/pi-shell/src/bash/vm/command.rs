@@ -1805,7 +1805,7 @@ fn assign_now(
 }
 
 /// The command name in `/bin/NAME`, `/usr/bin/NAME` or `/usr/local/bin/NAME`.
-fn unix_bin_name(path: &[u8]) -> Option<&[u8]> {
+pub(super) fn unix_bin_name(path: &[u8]) -> Option<&[u8]> {
 	let base = [b"/bin/".as_slice(), b"/usr/bin/", b"/usr/local/bin/"]
 		.into_iter()
 		.find_map(|dir| path.strip_prefix(dir))?;
