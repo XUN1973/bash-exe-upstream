@@ -66,7 +66,7 @@ fn runs_in_process(name: &str) -> bool {
 /// The executables `name` stands for: itself when it contains a directory
 /// separator, else the matches in the `search_path` directories, in order
 /// (only the first unless `all`). Directories never match.
-fn locate(host: &Host, search_path: &str, name: &str, all: bool) -> Vec<PathBuf> {
+pub(crate) fn locate(host: &Host, search_path: &str, name: &str, all: bool) -> Vec<PathBuf> {
 	let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 	if name.contains(separators) {
 		return runnable(host.fs(), &host.resolve(name)).into_iter().collect();
