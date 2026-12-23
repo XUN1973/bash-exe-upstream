@@ -281,6 +281,9 @@ default = ["utils"]
 "util.sort" = []
 # What runs when `PATH` has no program of the name: gzip, unzip, patch, xxd, ….
 "util.stand-ins" = ["util.grep", "util.proc-match"]
+# SQLite's shell, for a program that is `sqlite3` when started with
+# `stand_in::RUN_SQLITE3` (`bash.exe`): not in `utils`.
+"util.sqlite3" = ["util.stand-ins"]
 "util.stat" = []
 "util.strings" = []
 "util.tac" = []
