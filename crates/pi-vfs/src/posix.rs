@@ -101,11 +101,25 @@ pub fn names_current_or_parent(path: &[u8]) -> bool {
 
 /// What a POSIX path that Windows has under another name stands for, with `/`
 /// separators: `/c/x` and `/mnt/c/x` are `C:/x`, `/tmp/x` is in `temp_dir`,
-/// `/dev/null` is `NUL`. `None` for any other path, and for one that leaves
+/// `/dev/null` is `NUL`, `/etc` and the network tables in it are the
+/// system's own (`/etc/hosts`), as in Git Bash. `None` for any other path, and for one that leaves
 /// `/tmp` through `..`.
 pub fn alias(path: &[u8], temp_dir: impl FnOnce() -> String) -> Option<Vec<u8>> {
 	if path == b"/dev/null" {
 		return Some(b"NUL".to_vec());
+	}
+	if let Some(name) = path.strip_prefix(b"/etc") {
+		let name: &[u8] = match name {
+			b"" | b"/" => b"",
+			b"/hosts" => b"/hosts",
+			b"/networks" => b"/networks",
+			b"/protocols" => b"/protocol",
+			b"/services" => b"/services",
+			_ => return None,
+		};
+		let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:/Windows".to_owned());
+		let folder = format!("{}/System32/drivers/etc", root.replace('\\', "/"));
+		return Some([folder.as_bytes(), name].concat());
 	}
 	// Windows would take the directory last used on the drive.
 	if let &[letter, b':'] = path
@@ -365,7 +379,12 @@ mod tests {
 		assert_eq!(alias("/tmp").as_deref(), Some("D:/Temp"));
 		assert_eq!(alias("/tmp/a/../b").as_deref(), Some("D:/Temp/a/../b"));
 		assert_eq!(alias("/dev/null").as_deref(), Some("NUL"));
-		for other in ["/tmp/../x", "/tmpx", "/usr/bin", "tmp/x", "C:/x", ""] {
+		assert!(
+			alias("/etc/protocols")
+				.unwrap()
+				.ends_with("/System32/drivers/etc/protocol")
+		);
+		for other in ["/etcx", "/etc/passwd", "/tmp/../x", "/tmpx", "/usr/bin", "tmp/x", "C:/x", ""] {
 			assert_eq!(alias(other), None, "{other}");
 		}
 	}
