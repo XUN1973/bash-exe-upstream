@@ -242,17 +242,30 @@ fn raw_names_round_trip_through_url_segments() {
 
 #[cfg(windows)]
 #[test]
-fn drive_relative_paths_resolve_against_the_shell_cwd_not_the_process_cwd() {
+fn a_drive_without_a_root_is_the_shells_cwd_and_with_a_name_a_file() {
 	let p = Path::new;
 	let cwd = p(r"C:\Temp\probe");
-	// Same drive: the remainder joins onto the shell cwd; `C:` is the cwd
-	// itself.
-	assert_eq!(absolute_path(cwd, p("C:")), cwd);
-	assert_eq!(absolute_path(cwd, p("c:sub")), p(r"C:\Temp\probe\sub"));
-	assert_eq!(join_path(p(r"\\?\C:\Temp\probe"), p("C:a")), p(r"\\?\C:\Temp\probe\a"));
-	// Another drive (or a URL cwd) has no shell cwd: the drive root stands in.
-	assert_eq!(absolute_path(cwd, p("D:sub")), p(r"D:\sub"));
-	assert_eq!(absolute_path(p("local://d"), p("C:a")), p(r"C:\a"));
+	assert_eq!(absolute_path(cwd, p("C:")), p(r"C:\"));
+	assert_eq!(join_path(p("C:"), p("a/b")), p(r"C:\a/b"));
+	// The spelling, which comparing paths does not see.
+	for (dir, joined) in
+		[("C:", "C:/a"), (".", "./a"), ("d/e/", "d/e/a"), (r"C:\d", r"C:\d\a"), ("", "a")]
+	{
+		assert_eq!(child_path(p(dir), std::ffi::OsStr::new("a")).as_os_str(), joined);
+		assert_eq!(join_path(p(dir), p("a")).as_os_str(), joined);
+	}
+	// Another drive has no shell cwd: the drive root stands in.
+	assert_eq!(absolute_path(cwd, p("D:")), p(r"D:\"));
+	assert_eq!(absolute_path(cwd, p("c:sub")), p(r"C:\Temp\probe\c:sub"));
+	assert_eq!(join_path(p(r"C:\"), p("x:y")), p(r"C:\x:y"));
+	assert_eq!(join_path(p(r"\\?\C:\Temp\probe"), p("C:a")), p(r"\\?\C:\Temp\probe\C:a"));
+	assert_eq!(child_path(cwd, std::ffi::OsStr::new("x:")), p(r"C:\Temp\probe\x:"));
+	// A `\\?\` path takes only `\` and no `.` or `..`.
+	for (rel, joined) in
+		[("a//b/c/", r"\\?\C:\t\a\b\c"), (".", r"\\?\C:\t"), ("a/../b", r"\\?\C:\t\b")]
+	{
+		assert_eq!(join_path(p(r"\\?\C:\t"), p(rel)).as_os_str(), joined);
+	}
 	// Rooted operands are unchanged.
 	assert_eq!(absolute_path(cwd, p(r"D:\x")), p(r"D:\x"));
 }
