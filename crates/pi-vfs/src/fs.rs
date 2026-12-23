@@ -1092,10 +1092,11 @@ impl Fs {
 		}
 	}
 
+	/// Removes the file or the link at `path`, a link to a directory too.
 	pub async fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
 		let path = path.as_ref();
 		match self.route(path)? {
-			Route::Native => std::fs::remove_file(path),
+			Route::Native => native::remove_file(path),
 			Route::Provider(provider) => self.guard(provider.remove_file(path)).await,
 			Route::Mounted(_) => Err(not_permitted()),
 		}
@@ -1702,10 +1703,11 @@ impl BlockingFs {
 		}
 	}
 
+	/// Removes the file or the link at `path`, a link to a directory too.
 	pub fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
 		let path = path.as_ref();
 		match self.fs.route(path)? {
-			Route::Native => std::fs::remove_file(path),
+			Route::Native => native::remove_file(path),
 			Route::Provider(provider) => self.run(provider.remove_file(path)),
 			Route::Mounted(_) => Err(not_permitted()),
 		}

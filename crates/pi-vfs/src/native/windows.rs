@@ -5,7 +5,7 @@ use std::{
 	fs, io,
 	os::windows::{
 		ffi::{OsStrExt, OsStringExt},
-		fs::OpenOptionsExt,
+		fs::{FileTypeExt, OpenOptionsExt},
 		io::{AsRawHandle, IntoRawHandle},
 	},
 	path::{Path, PathBuf},
@@ -19,10 +19,14 @@ use windows_sys::Win32::{
 		GetLastError, HANDLE, MAX_PATH, NO_ERROR,
 	},
 	Storage::FileSystem::{
-		BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-		FILE_NAME_NORMALIZED, FILE_WRITE_ATTRIBUTES, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
-		GetDiskFreeSpaceW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-		GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, VOLUME_NAME_DOS,
+		BY_HANDLE_FILE_INFORMATION, DELETE, FILE_DISPOSITION_FLAG_DELETE,
+		FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+		FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
+		FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS, FILE_NAME_NORMALIZED,
+		FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, FileDispositionInfo, FileDispositionInfoEx,
+		GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetFileInformationByHandle,
+		GetFinalPathNameByHandleW, GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE,
+		SetFileInformationByHandle, VOLUME_NAME_DOS,
 	},
 };
 
@@ -102,6 +106,61 @@ pub(crate) fn symlink(target: &Path, link: &Path, kind: SymlinkKind) -> io::Resu
 	} else {
 		std::os::windows::fs::symlink_file(target, link)
 	}
+}
+
+/// Removes the file or the link at `path`, as `unlink` does.
+///
+/// Windows makes a link to a directory (a symbolic link or a junction) a
+/// directory itself, which `DeleteFileW`, and so [`fs::remove_file`],
+/// refuses whatever it points to.
+pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
+	fs::remove_file(path).or_else(|error| {
+		if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+			&& let Some(link) = open_directory_link(path)
+		{
+			delete(&link)
+		} else {
+			Err(error)
+		}
+	})
+}
+
+/// The link to a directory at `path` itself, opened to be deleted; `None`
+/// for anything else, a directory above all.
+fn open_directory_link(path: &Path) -> Option<fs::File> {
+	let file = fs::OpenOptions::new()
+		.access_mode(DELETE | FILE_READ_ATTRIBUTES)
+		.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+		.open(path)
+		.ok()?;
+	let is_link = file.metadata().ok()?.file_type().is_symlink_dir();
+	is_link.then_some(file)
+}
+
+/// Deletes what `file` has open: its name is gone once this and `file` are
+/// done. A read-only attribute does not protect it, as on Unix, where the
+/// folder's permissions decide.
+fn delete(file: &fs::File) -> io::Result<()> {
+	fn set<T>(file: &fs::File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
+		// SAFETY: a live handle, and `info` is the struct `class` names, read
+		// for its size.
+		cvt(unsafe {
+			SetFileInformationByHandle(
+				file.as_raw_handle(),
+				class,
+				std::ptr::from_ref(info).cast(),
+				size_of::<T>() as u32,
+			)
+		})
+	}
+
+	set(file, FileDispositionInfoEx, &FILE_DISPOSITION_INFO_EX {
+		Flags: FILE_DISPOSITION_FLAG_DELETE
+			| FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+			| FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+	})
+	// Older versions of Windows and some file servers know only this one.
+	.or_else(|_| set(file, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true }))
 }
 
 pub(crate) fn set_permissions(path: &Path, permissions: Permissions) -> io::Result<()> {
