@@ -180,6 +180,13 @@ const fn windows_error(code: u32) -> Option<(io::ErrorKind, &'static str)> {
 		1314 => (K::PermissionDenied, "Operation not permitted"),
 		1921 => (K::Other, "Too many levels of symbolic links"),
 		4390 => (K::InvalidInput, "Invalid argument"),
+		10051 => (K::NetworkUnreachable, "Network is unreachable"),
+		10053 => (K::ConnectionAborted, "Software caused connection abort"),
+		10054 => (K::ConnectionReset, "Connection reset by peer"),
+		10060 => (K::TimedOut, "Connection timed out"),
+		10061 => (K::ConnectionRefused, "Connection refused"),
+		10065 => (K::HostUnreachable, "No route to host"),
+		11001 | 11004 => (K::NotFound, "Name or service not known"),
 		_ => return None,
 	})
 }
