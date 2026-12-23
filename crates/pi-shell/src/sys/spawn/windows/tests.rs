@@ -206,6 +206,30 @@ fn our_console_hosts() -> usize {
 	}
 }
 
+/// Set in the process [`alone`] starts.
+const ALONE: &str = "PI_CONSOLE_TEST_ALONE";
+
+/// Whether the caller is to run its body: true in a process that runs only
+/// the test `name`, which this starts and checks when it is not in one. Tests
+/// beside it in one process (`cargo test`) have console hosts too.
+fn alone(name: &str) -> bool {
+	if std::env::var_os(ALONE).is_some() {
+		return true;
+	}
+	let run = std::process::Command::new(std::env::current_exe().unwrap())
+		.args(["--exact", &format!("sys::spawn::windows::tests::{name}"), "--nocapture"])
+		.env(ALONE, "1")
+		.output()
+		.unwrap();
+	let out = String::from_utf8_lossy(&run.stdout);
+	assert!(
+		run.status.success() && out.contains("1 passed"),
+		"{out}{}",
+		String::from_utf8_lossy(&run.stderr)
+	);
+	false
+}
+
 /// Poll `cond` until it holds or `LONG` passes; whether it held.
 fn eventually(mut cond: impl FnMut() -> bool) -> bool {
 	let deadline = Instant::now() + LONG;
@@ -223,6 +247,9 @@ fn eventually(mut cond: impl FnMut() -> bool) -> bool {
 /// closes once the job's last process exits, while the spawner lives on.
 #[test]
 fn an_owned_job_closes_its_console_when_its_last_process_exits() {
+	if !alone("an_owned_job_closes_its_console_when_its_last_process_exits") {
+		return;
+	}
 	let s = spawner(Sessions::Detach, LONG);
 	let mut running = spawn(&s, &ping(), Lineage::default());
 	assert_running(&mut running);
@@ -245,6 +272,9 @@ fn an_owned_job_closes_its_console_when_its_last_process_exits() {
 /// whose console therefore closed) gets a console again instead of failing.
 #[test]
 fn a_stage_joining_an_emptied_owned_job_gets_a_console() {
+	if !alone("a_stage_joining_an_emptied_owned_job_gets_a_console") {
+		return;
+	}
 	let s = spawner(Sessions::Detach, LONG);
 	let mut first = spawn(&s, &cmd("exit 0"), Lineage::default());
 	assert_eq!(wait(&mut first), ExitStatus::Exited(0));
