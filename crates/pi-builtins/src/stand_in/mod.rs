@@ -300,6 +300,9 @@ stand_ins! {
 	Xz "xz" "[-cdfkqtvz0-9e] [-T N] [FILE]..." compress::xz;
 	Unxz "unxz" "[-cfkqtv] [FILE]..." compress::unxz;
 	Xzcat "xzcat" "[FILE]..." compress::xzcat;
+	Zstd "zstd" "[-cdfkqrtvz1-19] [--rm] [--ultra] [--fast[=N]] [--long[=N]] [-T N] [-o FILE] [FILE]..." compress::zstd;
+	Unzstd "unzstd" "[-cfkqrtv] [--rm] [-o FILE] [FILE]..." compress::unzstd;
+	Zstdcat "zstdcat" "[FILE]..." compress::zstdcat;
 	Zip "zip" "[-0-9jmqruX] [-x PATTERN...] ARCHIVE FILE..." archive::zip;
 	Unzip "unzip" "[-cjlnopqtZ1] ARCHIVE [MEMBER]... [-x MEMBER...] [-d DIR]" archive::unzip;
 	Xxd "xxd" "[-bcegilprsu] [INFILE [OUTFILE]]" dump::xxd;

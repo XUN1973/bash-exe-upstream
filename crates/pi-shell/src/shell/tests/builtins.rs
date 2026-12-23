@@ -445,6 +445,7 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"unix2dos",
 		"unxz",
 		"unzip",
+		"unzstd",
 		"uptime",
 		"wc",
 		"wget",
@@ -459,6 +460,8 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"yes",
 		"zcat",
 		"zip",
+		"zstd",
+		"zstdcat",
 	];
 	let mut names: Vec<&'static str> = pi_builtins::extras::extras()
 		.filter(|(_, kind)| matches!(kind, pi_builtins::extras::ExtraKind::Utility { .. }))
