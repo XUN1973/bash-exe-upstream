@@ -310,6 +310,20 @@ pub(crate) fn chown(
 /// (honouring ACLs and the read-only attribute), executability is
 /// [`crate::posix::is_program`].
 pub(crate) fn access(path: &Path, read: bool, write: bool, execute: bool) -> io::Result<()> {
+	if crate::proc::is_one(path) {
+		let is_dir = super::metadata(path)?.is_dir();
+		let is_program = crate::proc::read_link(path).is_some_and(|target| target.is_ok());
+		return if write || execute && !is_dir && !is_program {
+			Err(permission_denied())
+		} else {
+			Ok(())
+		};
+	}
+	// A FIFO's file does not open, and its pipe has no permissions.
+	let probe = |options: &mut fs::OpenOptions| match options.open(path) {
+		Err(error) if !crate::fifo::may_be_fifo(&error) => Err(error),
+		_ => Ok(()),
+	};
 	let meta = fs::metadata(path)?;
 	if meta.is_dir() {
 		if write && meta.permissions().readonly() {
@@ -318,10 +332,10 @@ pub(crate) fn access(path: &Path, read: bool, write: bool, execute: bool) -> io:
 		return Ok(());
 	}
 	if read {
-		fs::OpenOptions::new().read(true).open(path)?;
+		probe(fs::OpenOptions::new().read(true))?;
 	}
 	if write {
-		fs::OpenOptions::new().write(true).open(path)?;
+		probe(fs::OpenOptions::new().write(true))?;
 	}
 	if execute && !crate::posix::is_program(path) {
 		return Err(permission_denied());

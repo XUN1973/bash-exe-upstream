@@ -45,6 +45,8 @@ mod native;
 mod options;
 mod path;
 pub mod posix;
+#[cfg(windows)]
+pub mod proc;
 mod provider;
 mod runtime;
 mod types;
