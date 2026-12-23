@@ -200,24 +200,16 @@ impl OwnedShebang {
 	}
 }
 
-/// The text of a script file as the parser reads it: on Windows, where
-/// editors and `core.autocrlf` save scripts with `\r\n`, each of those is
-/// a `\n`, as Git Bash has it.
+/// The text of a script (a file, a command string, `eval`'s arguments,
+/// standard input) as the parser reads it: on Windows, where editors,
+/// `core.autocrlf` and programs' output have `\r\n`, each of those is a
+/// `\n`, as Git Bash has it for files.
 #[must_use]
-pub fn script_text(mut text: Vec<u8>) -> Vec<u8> {
-	if !cfg!(windows) || !bstr::ByteSlice::contains_str(text.as_slice(), "\r\n") {
-		return text;
+pub fn script_text(text: Vec<u8>) -> Vec<u8> {
+	match pi_vfs::posix::unix_lines(&text) {
+		std::borrow::Cow::Borrowed(_) => text,
+		std::borrow::Cow::Owned(lines) => lines,
 	}
-	let mut kept = 0;
-	for at in 0..text.len() {
-		if text[at] == b'\r' && text.get(at + 1) == Some(&b'\n') {
-			continue;
-		}
-		text[kept] = text[at];
-		kept += 1;
-	}
-	text.truncate(kept);
-	text
 }
 
 #[cfg(test)]

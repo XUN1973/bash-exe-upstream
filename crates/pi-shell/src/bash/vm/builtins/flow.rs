@@ -29,7 +29,7 @@ pub fn eval(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	if args.is_empty() {
 		return done(0);
 	}
-	let src = bstr::join(b" ", args);
+	let src = crate::sys::shebang::script_text(bstr::join(b" ", args));
 	// zsh numbers eval'd text from 1 under `evallineno` (its `(eval):N:`
 	// diagnostics and `$LINENO`).
 	let line = if ctx.vp.mode.dialect() == crate::bash::ids::Dialect::Zsh
