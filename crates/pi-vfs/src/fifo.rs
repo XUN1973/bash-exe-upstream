@@ -10,64 +10,67 @@
 //!   through a second pipe, whose other end is what the open returns. Once
 //!   every writer has closed, that pipe ends too. A reader of an asynchronous
 //!   end asks [`Writers`] instead, and has the input of later ones.
-//! - A writer opens the pipe by its name, trying again until there is a reader.
-//!   It is taken once the relay has sent it a byte: a relay about to end takes
-//!   nobody, and the writer goes on waiting for the next reader.
+//! - A writer opens the pipe by its name. Where nothing listens it waits: it
+//!   has made an instance of a third pipe before it looked, and a relay that
+//!   listens opens one of those ([`Relay::ring`]). So no writer is missed, and
+//!   one that is killed leaves nothing behind. It is taken once the relay has
+//!   sent it a byte: a relay about to end takes nobody, and the writer goes on
+//!   waiting for the next reader.
 //!
 //! Every write is one message of the first pipe, passed on whole before
-//! another writer's. One process reads at a time; a second open to read fails.
+//! another writer's. One process reads at a time, the one whose relay has the
+//! FIFO's mutex; a second open to read fails.
 
 use std::{
 	collections::VecDeque,
 	fs::File,
-	io::{self, Read},
+	future::Future as _,
+	io,
 	os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
 	path::Path,
+	pin::pin,
 	ptr,
 	sync::{
 		Arc, LazyLock,
 		atomic::{AtomicU32, Ordering},
 		mpsc,
 	},
-	task::Waker,
+	task::{Context, Wake, Waker},
 	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
 use windows_sys::Win32::{
 	Foundation::{
 		CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANT_ACCESS_FILE, ERROR_FILE_NOT_FOUND,
 		ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ,
-		GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+		GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED_0, WAIT_FAILED, WAIT_OBJECT_0,
+		WAIT_TIMEOUT,
 	},
 	Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer},
 	Storage::FileSystem::{
-		CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_WRITE_ATTRIBUTES,
-		OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+		CreateFileW, FILE_FLAG_OVERLAPPED, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+		ReadFile, WriteFile,
 	},
 	System::{
 		IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
 		Pipes::{
 			ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_READMODE_MESSAGE,
 			PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES,
-			PeekNamedPipe,
 		},
 		Threading::{
-			CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent,
-			WaitForMultipleObjects, WaitForSingleObject,
+			CreateEventW, CreateMutexW, GetCurrentProcess, INFINITE, OpenProcessToken, ReleaseMutex,
+			SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 		},
 	},
 };
 
-use crate::{error::cancelled, native::find_fifo};
+use crate::{blocked_read::read_until_cancelled, error::cancelled, native::find_fifo};
 
 /// Pipe buffer size, and the most one read takes.
 const BUF: usize = 64 << 10;
-
-/// How often an open that waits looks for its other end and at its
-/// cancellation.
-const POLL: Duration = Duration::from_millis(5);
 
 /// How long an open to read waits for another reader, which may be closing.
 const HANDOVER: Duration = Duration::from_secs(1);
@@ -151,144 +154,231 @@ pub fn may_be_fifo(error: &io::Error) -> bool {
 }
 
 /// Opens the FIFO `path` names, `None` when it names none, waiting for the
-/// other end until `is_cancelled`; with `read` and `write` both there is
+/// other end until `cancel` fires; with `read` and `write` both there is
 /// nothing to wait for. `overlapped` ends are for asynchronous I/O.
 pub fn open(
 	path: &Path,
 	read: bool,
 	write: bool,
 	overlapped: bool,
-	is_cancelled: &dyn Fn() -> bool,
+	cancel: &CancellationToken,
 ) -> io::Result<Option<Ends>> {
 	let Some((volume, index)) = find_fifo(path) else {
 		return Ok(None);
 	};
-	let name = wide(&format!("{}obash-fifo-{volume:x}-{index:x}", *PIPE_PREFIX));
+	let stop = Arc::new(Stop(new_event()?));
+	let waker = Waker::from(Arc::clone(&stop));
+	let mut fired = pin!(cancel.cancelled());
+	if fired
+		.as_mut()
+		.poll(&mut Context::from_waker(&waker))
+		.is_ready()
+	{
+		return Err(cancelled());
+	}
+	let names = Names::new(&format!("obash-fifo-{volume:x}-{index:x}"));
 	let mut ends = Ends::default();
 	if read {
 		ends.writers = overlapped.then(Arc::default);
-		let (file, connected) = open_reader(&name, ends.writers.clone(), is_cancelled)?;
+		let answers = start_relay(names.clone(), ends.writers.clone(), Arc::clone(&stop))?;
+		// A relay that is stopped ends, and answers no more.
+		let answer = || {
+			answers.recv().unwrap_or_else(|_| {
+				Err(if cancel.is_cancelled() {
+					cancelled()
+				} else {
+					io::Error::other("the FIFO's relay ended")
+				})
+			})
+		};
+		ends.read = answer()?;
 		if !write {
-			wait_for_writer(&connected, is_cancelled)?;
+			answer()?;
 		}
-		ends.read = Some(file);
 	}
 	if write {
-		ends.write = Some(open_writer(&name, overlapped, is_cancelled)?);
+		ends.write = Some(open_writer(&names, overlapped, &stop, cancel)?);
 	}
 	Ok(Some(ends))
 }
 
-fn wait_for_writer(
-	connected: &mpsc::Receiver<()>,
-	is_cancelled: &dyn Fn() -> bool,
-) -> io::Result<()> {
-	loop {
-		match connected.recv_timeout(POLL) {
-			Ok(()) => return Ok(()),
-			Err(mpsc::RecvTimeoutError::Timeout) if is_cancelled() => return Err(cancelled()),
-			Err(mpsc::RecvTimeoutError::Timeout) => {},
-			Err(mpsc::RecvTimeoutError::Disconnected) => {
-				return Err(io::Error::other("the FIFO's relay ended"));
-			},
+/// The names of what the processes that have a FIFO open share.
+#[derive(Clone)]
+struct Names {
+	/// The pipe its writers open.
+	data:   Vec<u16>,
+	/// The pipe an instance of which each waiting writer has.
+	wait:   Vec<u16>,
+	/// The mutex its reader has.
+	reader: Vec<u16>,
+}
+
+impl Names {
+	fn new(fifo: &str) -> Self {
+		let pipe = *PIPE_PREFIX;
+		// As far as the pipes go: every session's, or the `AppContainer`'s.
+		let scope = if pipe.ends_with(r"\LOCAL\") {
+			"Local"
+		} else {
+			"Global"
+		};
+		Self {
+			data:   wide(&format!("{pipe}{fifo}")),
+			wait:   wide(&format!("{pipe}{fifo}-wait")),
+			reader: wide(&format!(r"{scope}\{fifo}")),
 		}
 	}
 }
 
-/// The reader's end, and what tells that the first writer came.
-fn open_reader(
-	name: &[u16],
+/// An event that is set once an open is cancelled.
+struct Stop(OwnedHandle);
+
+impl Wake for Stop {
+	fn wake(self: Arc<Self>) {
+		// SAFETY: our own event.
+		unsafe { SetEvent(self.0.as_raw_handle()) };
+	}
+}
+
+/// What a relay tells the open it is for: first the reader's end, then that
+/// a writer came.
+type Answer = io::Result<Option<File>>;
+
+fn start_relay(
+	names: Names,
 	count: Option<Arc<Writers>>,
-	is_cancelled: &dyn Fn() -> bool,
-) -> io::Result<(File, mpsc::Receiver<()>)> {
-	static SEQ: AtomicU32 = AtomicU32::new(0);
-	let since = Instant::now();
-	let first = loop {
-		match listen(name, true) {
-			Ok(pipe) => break pipe,
-			Err(error) if !is_os(&error, ERROR_ACCESS_DENIED) => return Err(error),
-			Err(_) if is_cancelled() => return Err(cancelled()),
-			Err(_) if since.elapsed() >= HANDOVER => {
-				return Err(io::Error::new(
-					io::ErrorKind::ResourceBusy,
-					"another process is reading this FIFO",
-				));
-			},
-			Err(_) => thread::sleep(POLL),
-		}
-	};
-	let own = wide(&format!(
-		"{}obash-fifo-out-{}-{}",
-		*PIPE_PREFIX,
-		std::process::id(),
-		SEQ.fetch_add(1, Ordering::Relaxed)
-	));
-	let out = server(&own, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE, true, 1)?;
-	let file = client(&own, GENERIC_READ | FILE_WRITE_ATTRIBUTES, count.is_some())?;
-	let (sender, connected) = mpsc::channel();
-	let relay = Relay::new(name.to_vec(), first, out, count)?;
+	stop: Arc<Stop>,
+) -> io::Result<mpsc::Receiver<Answer>> {
+	let (answer, answers) = mpsc::channel();
 	thread::Builder::new()
 		.name("fifo-relay".to_owned())
 		.stack_size(128 << 10)
 		.spawn(move || {
-			// Its end, for whatever reason, is the reader's end of input.
-			let _ = relay.run(&sender);
+			// The lock goes last, once the relay's pipes are closed.
+			let started = ReaderLock::take(&names.reader, &stop).and_then(|lock| {
+				let (relay, file) = Relay::new(names, count, stop)?;
+				Ok((lock, relay, file))
+			});
+			match started {
+				Ok((_lock, relay, file)) => {
+					let _ = answer.send(Ok(Some(file)));
+					// Its end, for whatever reason, is the reader's end of input.
+					let _ = relay.run(&answer);
+				},
+				Err(error) => {
+					let _ = answer.send(Err(error));
+				},
+			}
 		})?;
-	Ok((file, connected))
+	Ok(answers)
+}
+
+/// The mutex of a FIFO's reader, held by the thread that took it: the system
+/// lets go of it when that thread ends, however it does.
+struct ReaderLock(OwnedHandle);
+
+impl ReaderLock {
+	/// Waits [`HANDOVER`] for another reader to go.
+	fn take(name: &[u16], stop: &Stop) -> io::Result<Self> {
+		let busy =
+			|| io::Error::new(io::ErrorKind::ResourceBusy, "another process is reading this FIFO");
+		// SAFETY: `name` is NUL-terminated; null security attributes.
+		let mutex = match owned(unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) }) {
+			// Another user's.
+			Err(error) if is_os(&error, ERROR_ACCESS_DENIED) => return Err(busy()),
+			mutex => mutex?,
+		};
+		match wait_any(&[stop.0.as_raw_handle(), mutex.as_raw_handle()], Some(HANDOVER))? {
+			None => Err(busy()),
+			Some(0) => Err(cancelled()),
+			Some(_) => Ok(Self(mutex)),
+		}
+	}
+}
+
+impl Drop for ReaderLock {
+	fn drop(&mut self) {
+		// SAFETY: a mutex this thread holds.
+		unsafe { ReleaseMutex(self.0.as_raw_handle()) };
+	}
 }
 
 /// A writer's end, once a relay took it.
 fn open_writer(
-	name: &[u16],
+	names: &Names,
 	overlapped: bool,
-	is_cancelled: &dyn Fn() -> bool,
+	stop: &Stop,
+	cancel: &CancellationToken,
 ) -> io::Result<File> {
+	// The instance a relay rang stays until this has tried its luck: once it
+	// is closed the relay rings somebody else.
+	let mut rung = None;
 	loop {
-		match client(name, GENERIC_READ | GENERIC_WRITE, overlapped) {
-			Ok(file) => {
-				// Taken by a byte to read; an error is a relay that ended.
-				while let Some(available) = available(&file) {
-					if available > 0 {
-						(&file).read_exact(&mut [0])?;
-						return Ok(file);
-					}
-					if is_cancelled() {
-						return Err(cancelled());
-					}
-					thread::sleep(Duration::from_millis(1));
+		// Made before the look for a relay, which rings after it listens.
+		let mut bell = Io::new(server(&names.wait, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE)?, 0)?;
+		bell.connect();
+		match client(&names.data, GENERIC_READ | GENERIC_WRITE, overlapped) {
+			Ok(file) => match wait_until_taken(&file, overlapped, stop, cancel) {
+				Ok(()) => return Ok(file),
+				Err(error) if crate::is_cancelled(&error) => return Err(error),
+				// That relay ended.
+				Err(_) => {},
+			},
+			Err(error) if is_os(&error, ERROR_FILE_NOT_FOUND) || is_os(&error, ERROR_PIPE_BUSY) => {
+				drop(rung.take());
+				let events = [stop.0.as_raw_handle(), bell.event.as_raw_handle()];
+				if wait_any(&events, None)? == Some(0) {
+					return Err(cancelled());
 				}
 			},
-			Err(error) if is_os(&error, ERROR_FILE_NOT_FOUND) || is_os(&error, ERROR_PIPE_BUSY) => {},
 			Err(error) => return Err(error),
 		}
-		if is_cancelled() {
-			return Err(cancelled());
-		}
-		thread::sleep(POLL);
+		rung = Some(bell);
 	}
 }
 
-/// Bytes to read from the pipe `file`; `None` once its other end is closed,
-/// and for what is no pipe.
-fn available(file: &File) -> Option<u32> {
-	let mut available = 0;
-	// SAFETY: an open handle; only the count is asked for.
-	let ok = unsafe {
-		PeekNamedPipe(
-			file.as_raw_handle(),
-			ptr::null_mut(),
-			0,
-			ptr::null_mut(),
-			&raw mut available,
-			ptr::null_mut(),
-		)
+/// Reads the byte a relay sends the writer it takes.
+fn wait_until_taken(
+	file: &File,
+	overlapped: bool,
+	stop: &Stop,
+	cancel: &CancellationToken,
+) -> io::Result<()> {
+	let len = if overlapped {
+		let mut byte = Io::new(file.try_clone()?.into(), 1)?;
+		byte.read();
+		let events = [stop.0.as_raw_handle(), byte.event.as_raw_handle()];
+		if wait_any(&events, None)? == Some(0) {
+			return Err(cancelled());
+		}
+		byte.finish()?.0
+	} else {
+		read_until_cancelled(file, &mut [0], cancel)?
 	};
-	(ok != 0).then_some(available)
+	if len == 0 {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
+	Ok(())
+}
+
+/// Waits for the first of `handles`, at most 64, that is set; `None` after
+/// `timeout`.
+fn wait_any(handles: &[HANDLE], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+	let timeout = timeout.map_or(INFINITE, |timeout| timeout.as_millis() as u32);
+	// SAFETY: the callers' open handles.
+	let set = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, timeout) };
+	match set {
+		WAIT_FAILED => Err(io::Error::last_os_error()),
+		WAIT_TIMEOUT => Ok(None),
+		// A mutex whose thread ended without letting go of it.
+		WAIT_ABANDONED_0.. => Ok(Some((set - WAIT_ABANDONED_0) as usize)),
+		_ => Ok(Some((set - WAIT_OBJECT_0) as usize)),
+	}
 }
 
 /// The thread between a FIFO's writers and its reader.
 struct Relay {
-	name:     Vec<u16>,
+	names:    Names,
 	/// The pipe the reader has the other end of.
 	out:      Io,
 	/// A read of `out` that never gets anything: it ends when the reader
@@ -298,41 +388,52 @@ struct Relay {
 	/// The instance the next writer opens; none while there are
 	/// [`MAX_WRITERS`].
 	listener: Option<Io>,
+	/// The waiting writer told of `listener`: a read that ends once it has
+	/// come, or given up.
+	rung:     Option<Io>,
 	/// Whether a writer has come yet.
 	came:     bool,
 	/// Told how many writers there are; without it the relay ends with them.
 	count:    Option<Arc<Writers>>,
+	/// Ends it until a writer has come: by then the open is done.
+	stop:     Arc<Stop>,
 }
 
 impl Relay {
-	fn new(
-		name: Vec<u16>,
-		first: OwnedHandle,
-		out: OwnedHandle,
-		count: Option<Arc<Writers>>,
-	) -> io::Result<Self> {
-		Ok(Self {
-			name,
+	/// With the reader's end.
+	fn new(names: Names, count: Option<Arc<Writers>>, stop: Arc<Stop>) -> io::Result<(Self, File)> {
+		static SEQ: AtomicU32 = AtomicU32::new(0);
+		let own = wide(&format!(
+			"{}obash-fifo-out-{}-{}",
+			*PIPE_PREFIX,
+			std::process::id(),
+			SEQ.fetch_add(1, Ordering::Relaxed)
+		));
+		let out = server(&own, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE)?;
+		let file = client(&own, GENERIC_READ | FILE_WRITE_ATTRIBUTES, count.is_some())?;
+		let relay = Self {
+			names,
 			gone: Io::new(out.try_clone()?, 1)?,
 			out: Io::new(out, 0)?,
 			writers: VecDeque::new(),
-			listener: Some(Io::new(first, BUF)?),
+			listener: None,
+			rung: None,
 			came: false,
 			count,
-		})
+			stop,
+		};
+		Ok((relay, file))
 	}
 
 	/// Until the reader closes, or the last writer has if nobody is told.
-	fn run(mut self, connected: &mpsc::Sender<()>) -> io::Result<()> {
+	fn run(mut self, answer: &mpsc::Sender<Answer>) -> io::Result<()> {
 		// Started by the thread they are for: what one that ends has in flight
 		// is cancelled.
 		self.gone.read();
-		if let Some(listener) = &mut self.listener {
-			listener.connect();
-		}
+		self.listen()?;
 		loop {
-			self.wait();
-			if self.gone.is_done() {
+			self.ring()?;
+			if self.wait()? || self.gone.is_done() {
 				return Ok(());
 			}
 			// In the order they came: what one wrote before it closed goes
@@ -344,7 +445,7 @@ impl Relay {
 					self.writers.push_back(writer);
 				}
 			}
-			self.accept(connected)?;
+			self.accept(answer)?;
 			let another = self.listener.as_ref().is_some_and(Io::is_done);
 			if self.came && self.writers.is_empty() && !another {
 				let Some(count) = &self.count else {
@@ -355,18 +456,46 @@ impl Relay {
 		}
 	}
 
-	fn wait(&self) {
+	/// Waits for something to do; whether that is to stop.
+	fn wait(&self) -> io::Result<bool> {
 		let events: Vec<HANDLE> = std::iter::once(&self.gone)
 			.chain(&self.writers)
 			.chain(&self.listener)
+			.chain(&self.rung)
 			.map(|io| io.event.as_raw_handle())
+			.chain((!self.came).then(|| self.stop.0.as_raw_handle()))
 			.collect();
-		// SAFETY: open events, at most 64 of them.
-		unsafe { WaitForMultipleObjects(events.len() as u32, events.as_ptr(), 0, INFINITE) };
+		let set = wait_any(&events, None)?;
+		Ok(!self.came && set == Some(events.len() - 1))
+	}
+
+	/// Has an instance for the next writer.
+	fn listen(&mut self) -> io::Result<()> {
+		let mode = PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE;
+		let mut listener = Io::new(server(&self.names.data, mode)?, BUF)?;
+		listener.connect();
+		self.listener = Some(listener);
+		Ok(())
+	}
+
+	/// Tells a waiting writer of the instance that listens: one at a time, as
+	/// there is room for one, and the next once that one has come or given up.
+	fn ring(&mut self) -> io::Result<()> {
+		self.rung.take_if(|rung| rung.is_done());
+		if self.rung.is_none() && self.listener.as_ref().is_some_and(|io| !io.is_done()) {
+			match client(&self.names.wait, GENERIC_READ, true) {
+				Ok(bell) => self.rung.insert(Io::new(bell.into(), 1)?).read(),
+				// Nobody waits.
+				Err(error) if is_os(&error, ERROR_FILE_NOT_FOUND) || is_os(&error, ERROR_PIPE_BUSY) => {
+				},
+				Err(error) => return Err(error),
+			}
+		}
+		Ok(())
 	}
 
 	/// Takes the writer that opened the listening instance, if one did.
-	fn accept(&mut self, connected: &mpsc::Sender<()>) -> io::Result<()> {
+	fn accept(&mut self, answer: &mpsc::Sender<Answer>) -> io::Result<()> {
 		if let Some(mut writer) = self.listener.take_if(|listener| listener.is_done()) {
 			// One that is gone already has given up its open.
 			if let Some(count) = &self.count {
@@ -376,13 +505,11 @@ impl Relay {
 				writer.read();
 				self.writers.push_back(writer);
 				self.came = true;
-				let _ = connected.send(());
+				let _ = answer.send(Ok(None));
 			}
 		}
 		if self.listener.is_none() && self.writers.len() < MAX_WRITERS {
-			let mut listener = Io::new(listen(&self.name, false)?, BUF)?;
-			listener.connect();
-			self.listener = Some(listener);
+			self.listen()?;
 		}
 		Ok(())
 	}
@@ -410,9 +537,14 @@ unsafe impl Send for Io {}
 
 impl Io {
 	fn new(pipe: OwnedHandle, buf: usize) -> io::Result<Self> {
-		// SAFETY: a manual-reset event without a name.
-		let event = owned(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) })?;
-		Ok(Self { pipe, event, ov: Box::default(), buf: vec![0; buf], pending: false, failed: None })
+		Ok(Self {
+			pipe,
+			event: new_event()?,
+			ov: Box::default(),
+			buf: vec![0; buf],
+			pending: false,
+			failed: None,
+		})
 	}
 
 	/// Starts an operation, given the handle and what it works with; an
@@ -509,25 +641,21 @@ impl Drop for Io {
 	}
 }
 
-/// An instance of the FIFO's pipe, the `first` one only if there is none.
-fn listen(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
-	let mode = PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE;
-	server(name, mode, first, PIPE_UNLIMITED_INSTANCES)
+/// A manual-reset event without a name.
+fn new_event() -> io::Result<OwnedHandle> {
+	// SAFETY: null security attributes and name.
+	owned(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) })
 }
 
-fn server(name: &[u16], mode: u32, first: bool, instances: u32) -> io::Result<OwnedHandle> {
-	let first = if first {
-		FILE_FLAG_FIRST_PIPE_INSTANCE
-	} else {
-		0
-	};
+/// An instance of the pipe `name`.
+fn server(name: &[u16], mode: u32) -> io::Result<OwnedHandle> {
 	// SAFETY: `name` is NUL-terminated; null security attributes.
 	owned(unsafe {
 		CreateNamedPipeW(
 			name.as_ptr(),
-			PIPE_ACCESS_DUPLEX | first | FILE_FLAG_OVERLAPPED,
+			PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
 			mode | PIPE_REJECT_REMOTE_CLIENTS,
-			instances,
+			PIPE_UNLIMITED_INSTANCES,
 			BUF as u32,
 			BUF as u32,
 			0,

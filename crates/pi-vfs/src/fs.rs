@@ -274,8 +274,8 @@ fn open_fifo(
 	if read && write {
 		return Err(crate::unsupported("opening a FIFO to both read and write"));
 	}
-	let is_cancelled = || cancel.is_some_and(CancellationToken::is_cancelled);
-	let ends = crate::fifo::open(&names::file(path), read, write, false, &is_cancelled)?;
+	let cancel = cancel.cloned().unwrap_or_default();
+	let ends = crate::fifo::open(&names::file(path), read, write, false, &cancel)?;
 	ends
 		.and_then(|ends| ends.read.or(ends.write))
 		.map(File::from)

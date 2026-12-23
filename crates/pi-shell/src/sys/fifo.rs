@@ -3,16 +3,14 @@
 use std::{
 	io,
 	path::PathBuf,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::Arc,
 	task::{Context, Poll, Waker, ready},
 	thread,
 };
 
 use parking_lot::Mutex;
 use pi_vfs::fifo::{Ends, Writers};
+use tokio_util::sync::CancellationToken;
 use windows_sys::Win32::Foundation::{ERROR_INVALID_HANDLE, ERROR_OPERATION_ABORTED};
 
 use super::pump::{Wakers, os::OsPipe};
@@ -20,8 +18,8 @@ use crate::bash::{File, FileKind, FsPending, OpenFlags, OsHandle};
 
 /// An open in flight, on a thread of its own: it waits for the other end.
 pub struct Opening {
-	slot:      Arc<Mutex<Slot>>,
-	cancelled: Arc<AtomicBool>,
+	slot:   Arc<Mutex<Slot>>,
+	cancel: CancellationToken,
 }
 
 #[derive(Default)]
@@ -33,15 +31,14 @@ struct Slot {
 /// Opens the FIFO at `path`, after `error` of opening it as a file, which is
 /// the result when it is none.
 pub fn open(path: PathBuf, flags: OpenFlags, error: io::Error) -> Opening {
-	let opening = Opening { slot: Arc::default(), cancelled: Arc::default() };
-	let (slot, cancelled) = (Arc::clone(&opening.slot), Arc::clone(&opening.cancelled));
+	let opening = Opening { slot: Arc::default(), cancel: CancellationToken::new() };
+	let (slot, cancel) = (Arc::clone(&opening.slot), opening.cancel.clone());
 	let spawned = thread::Builder::new()
 		.name("obash-fifo".into())
 		.stack_size(128 << 10)
 		.spawn(move || {
 			let (read, write) = (flags.contains(OpenFlags::READ), flags.contains(OpenFlags::WRITE));
-			let is_cancelled = || cancelled.load(Ordering::Relaxed);
-			let opened = pi_vfs::fifo::open(&path, read, write, true, &is_cancelled);
+			let opened = pi_vfs::fifo::open(&path, read, write, true, &cancel);
 			let mut slot = slot.lock();
 			slot.result = Some(opened.and_then(|ends| ends.ok_or(error)));
 			let waker = slot.waker.take();
@@ -81,7 +78,7 @@ impl FsPending<Box<dyn File>> for Opening {
 
 impl Drop for Opening {
 	fn drop(&mut self) {
-		self.cancelled.store(true, Ordering::Relaxed);
+		self.cancel.cancel();
 	}
 }
 
