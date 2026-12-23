@@ -369,32 +369,7 @@ fn link_files_in_dir(
 	let mut all_successful = true;
 	for srcpath in files {
 		let targetpath = if settings.no_dereference && filesystem.is_symlink(&target_dir_fs) {
-			let remove_target = |host: &mut Host| {
-				// In that case, we don't want to do link resolution.
-				if filesystem.is_file(&target_dir_fs)
-					&& let Err(e) = filesystem.remove_file(&target_dir_fs)
-				{
-					show_error(host, format_args!("Could not update {}: {e}", target_dir.quote()));
-				}
-				#[cfg(windows)]
-				if filesystem.is_dir(&target_dir_fs) {
-					// On Windows a directory symlink can be considered a directory.
-					if let Err(e) = filesystem.remove_dir(&target_dir_fs) {
-						show_error(host, format_args!("Could not update {}: {e}", target_dir.quote()));
-					}
-				}
-			};
-			match settings.overwrite {
-				OverwriteMode::NoClobber => {},
-				OverwriteMode::Interactive => {
-					if prompt_yes(host, format_args!("replace {}?", target_dir.quote())) {
-						remove_target(host);
-					}
-				},
-				OverwriteMode::Force => {
-					remove_target(host);
-				},
-			}
+			// The link itself is replaced, which `link` does as for any other.
 			target_dir.to_path_buf()
 		} else if let Some(name) = srcpath.as_os_str().to_str() {
 			match file_name(Path::new(name)) {
@@ -673,6 +648,26 @@ mod tests {
 		let (code, stdout, stderr) = run_in(root.clone(), &["-sr", "dir", "sub/link"]);
 		assert_eq!((code, stdout.as_str(), stderr.as_str()), (0, "", ""));
 		assert_eq!(fs::read(root.join("sub/link/file")).unwrap(), b"payload");
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn replacing_a_directory_link_keeps_its_backup() {
+		let (_dir, root) = canonical_tempdir();
+		fs::create_dir(root.join("dir_a")).unwrap();
+		fs::create_dir(root.join("dir_b")).unwrap();
+		if let Err(err) = std::os::windows::fs::symlink_dir("dir_a", root.join("cur")) {
+			eprintln!("skipping: cannot create directory symlink: {err}");
+			return;
+		}
+		let (code, stdout, stderr) =
+			run_in(root.clone(), &["-sfn", "--backup=simple", "dir_b", "cur"]);
+		assert_eq!((code, stdout.as_str(), stderr.as_str()), (0, "", ""));
+		assert_eq!(fs::read_link(root.join("cur")).unwrap(), PathBuf::from("dir_b"));
+		assert_eq!(fs::read_link(root.join("cur~")).unwrap(), PathBuf::from("dir_a"));
+		let (code, _, stderr) = run_in(root.clone(), &["-sfn", "dir_a", "cur"]);
+		assert_eq!((code, stderr.as_str()), (0, ""));
+		assert_eq!(fs::read_link(root.join("cur")).unwrap(), PathBuf::from("dir_a"));
 	}
 
 	#[cfg(unix)]
