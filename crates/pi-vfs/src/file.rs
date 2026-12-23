@@ -339,6 +339,8 @@ impl Read for HostReader<'_> {
 		if self.cancel.poll {
 			self.wait_readable()?;
 		}
+		#[cfg(windows)]
+		crate::fifo::wait_readable(self.file, || self.cancel.token.is_cancelled())?;
 		host(self.file).read(buf)
 	}
 

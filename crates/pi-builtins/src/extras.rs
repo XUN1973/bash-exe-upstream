@@ -76,6 +76,7 @@ macro_rules! for_each_extra {
 			utility [feature = "util.md5"] "md5" md5::Md5;
 			utility [feature = "util.md5sum"] "md5sum" md5sum::Md5sum;
 			utility [feature = "util.mkdir"] "mkdir" mkdir::Mkdir;
+			utility [all(feature = "util.mkfifo", windows)] "mkfifo" mkfifo::Mkfifo;
 			utility [feature = "util.mktemp"] "mktemp" mktemp::Mktemp;
 			utility [feature = "util.mv"] "mv" mv::Mv;
 			utility [feature = "util.nl"] "nl" nl::Nl;

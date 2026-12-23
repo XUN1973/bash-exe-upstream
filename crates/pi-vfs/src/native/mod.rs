@@ -23,10 +23,10 @@ pub(crate) use self::unix::{
 };
 #[cfg(windows)]
 pub(crate) use self::windows::{
-	HandleInfo, access, allocated_size, chown, close, file_id, file_id_of, file_is_locked,
-	file_metadata, file_set_permissions, file_set_times, fstat_fs, get_xattr, link_count,
-	list_xattr, make_node, remove_file, remove_xattr, set_dir_mode, set_permissions, set_times,
-	set_xattr, stat_fs, symlink,
+	HandleInfo, access, allocated_size, chown, close, entry_metadata, entry_type, file_id,
+	file_id_of, file_is_locked, file_metadata, file_set_permissions, file_set_times, find_fifo,
+	fstat_fs, get_xattr, link_count, list_xattr, make_node, remove_file, remove_xattr, set_dir_mode,
+	set_permissions, set_times, set_xattr, stat_fs, symlink,
 };
 use crate::{
 	canonicalize::{Resolver, canonicalize},
@@ -64,6 +64,16 @@ pub(crate) fn metadata(path: &Path) -> io::Result<Metadata> {
 #[cfg(not(windows))]
 pub(crate) fn symlink_metadata(path: &Path) -> io::Result<Metadata> {
 	fs::symlink_metadata(path).map(Metadata::from)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn entry_metadata(entry: &fs::DirEntry) -> io::Result<Metadata> {
+	entry.metadata().map(Metadata::from)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn entry_type(entry: &fs::DirEntry) -> io::Result<crate::FileType> {
+	entry.file_type().map(crate::FileType::from)
 }
 
 pub(crate) fn read_dir(path: &Path) -> io::Result<ReadDir> {
